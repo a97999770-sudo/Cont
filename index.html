@@ -353,6 +353,26 @@ body.detail #toast{bottom:calc(env(safe-area-inset-bottom) + 90px)}
 .formrow{align-items:flex-start}
 .formlbl{padding-top:6px}
 body.nb-open #toast{bottom:calc(50vh + 12px)}
+.notebar{display:block;padding:6px 12px calc(env(safe-area-inset-bottom) + 10px);max-height:none;overflow:visible;background:rgba(255,255,255,.97);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line);border-radius:20px 20px 0 0;box-shadow:0 -10px 30px rgba(15,23,42,.14)}
+.notebar::before{content:"";display:block;width:36px;height:4px;border-radius:9px;background:#e2e8f0;margin:2px auto 6px}
+.nbhead{display:flex;align-items:center;gap:8px}
+.notebar .lbl{flex:1;width:auto;color:var(--ink);font-size:13px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nbx{width:32px;height:32px;border-radius:50%;border:0;background:#f1f5f9;color:#475569;font-weight:800;cursor:pointer;flex:none}
+.nbtabs{display:flex;background:#f1f5f9;border-radius:12px;padding:3px;margin:8px 0;gap:2px}
+.nbtabs button{flex:1;border:0;background:none;border-radius:9px;padding:7px 0;font-size:13px;font-weight:700;color:#64748b;cursor:pointer;transition:background .2s,color .2s,box-shadow .2s}
+.nbtabs button.on{background:#fff;color:var(--pri);box-shadow:0 1px 3px rgba(15,23,42,.12)}
+.nbpane{animation:fadeIn .2s ease both}
+.kgrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.kgrid button{border:1px solid var(--line);background:#fff;border-radius:12px;height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:pointer;transition:transform .12s var(--ease),background .15s,border-color .15s;color:var(--ink)}
+.kgrid button b{font-size:17px;font-weight:800;line-height:1.1}
+.kgrid button span{font-size:10.5px;font-weight:700;color:#64748b}
+.kgrid button:active{transform:scale(.92);background:var(--pri-soft);border-color:#c7d2fe}
+.kgrid button.del b{color:#dc2626}.kgrid button.del span{color:#dc2626}
+.kgrid button.on{background:var(--pri-soft);border-color:#a5b4fc}
+.kgrid button.on span{color:var(--pri)}
+.notebar .nb-ly,.notebar .nb-sec{border-top:0;padding-top:0;margin-top:0}
+body.nb-open main{padding-bottom:240px}
+body.nb-open #toast{bottom:calc(env(safe-area-inset-bottom) + 220px)}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -972,6 +992,11 @@ function stepPitch(letter, oct, dir) {
   const L = LETTERS[i];
   return o >= 1 ? [L.toLowerCase(), "'".repeat(o - 1)] : [L, ','.repeat(-o)];
 }
+function dotState(token) { // 0: 점 없음, 1: 점 1개, 2: 점 2개
+  const m = String(token || '').match(NOTE_RE); if (!m) return 0;
+  let [n, d] = parseLen(m[5]); const g = gcd(n, d); n /= g; let odd = n; while (odd % 2 === 0) odd /= 2;
+  return odd === 3 ? 1 : odd === 7 ? 2 : 0;
+}
 function editNote(token, op) {
   const m = token.match(NOTE_RE); if (!m) return null;
   let [, pre, acc, letter, oct, len, rest] = m;
@@ -985,7 +1010,14 @@ function editNote(token, op) {
     case 'natural': if (isRest) return null; acc = acc === '=' ? '' : '='; break;
     case 'longer': { const [n, d] = parseLen(len); len = fmtLen([n * 2, d]); break; }
     case 'shorter': { const [n, d] = parseLen(len); len = fmtLen([n, d * 2]); break; }
-    case 'dot': { const [n, d] = parseLen(len); len = fmtLen([n * 3, d * 2]); break; }
+    case 'dot': { // 점 없음 → 점 1개 → 점 2개 → 점 없음
+      let [n, d] = parseLen(len); const g = gcd(n, d); n /= g; d /= g;
+      let odd = n; while (odd % 2 === 0) odd /= 2;
+      if (odd === 3) len = fmtLen([n * 7, d * 6]);        // 점 1개 → 2개
+      else if (odd === 7) len = fmtLen([n * 4, d * 7]);   // 점 2개 → 없음
+      else len = fmtLen([n * 3, d * 2]);                  // 없음 → 1개
+      break;
+    }
     case 'rest': letter = 'z'; acc = ''; oct = ''; break;
     case 'delete': return '';
     default: return null;
@@ -1535,45 +1567,54 @@ function viewSongEdit() {
       </div>
       <p class="hint">음표를 <b>탭</b>하면 수정 도구가 나옵니다. 송폼 구간도 여기서 지정해요: 첫 마디 음표 탭 → <b>구간 시작</b>, 마지막 마디 음표 탭 → <b>구간 끝</b> → 종류 선택.</p>
       <div class="notebar hidden" id="noteBar">
-        <div class="lbl" id="noteLbl">선택한 음표</div>
-        <button class="btn sm" data-op="up">▲ 음 올림</button>
-        <button class="btn sm" data-op="down">▼ 음 내림</button>
-        <button class="btn sm" data-op="sharp">♯</button>
-        <button class="btn sm" data-op="flat">♭</button>
-        <button class="btn sm" data-op="natural">♮</button>
-        <button class="btn sm" data-op="longer">길게 ×2</button>
-        <button class="btn sm" data-op="shorter">짧게 ÷2</button>
-        <button class="btn sm" data-op="dot">점음표</button>
-        <button class="btn sm" data-op="rest">쉼표로</button>
-        <button class="btn sm danger" data-op="delete">삭제</button>
-        <div class="nb-row">
-          <span class="nb-title">음표</span>
-          <button class="btn sm" data-st="before">＋ 앞에</button>
-          <button class="btn sm" data-st="after">＋ 뒤에</button>
-          <button class="btn sm" data-st="split">✂ 나누기</button>
+        <div class="nbhead">
+          <div class="lbl" id="noteLbl">선택한 음표</div>
+          <button class="nbx" data-op="close" aria-label="닫기">✕</button>
         </div>
-        <div class="nb-row">
-          <span class="nb-title">마디</span>
-          <button class="btn sm" data-st="addbar">＋ 뒤에 마디 추가</button>
-          <button class="btn sm danger" data-st="delbar">이 마디 삭제</button>
+        <div class="nbtabs" role="tablist">
+          <button data-tab="note" class="on">음표</button><button data-tab="struct">추가·마디</button><button data-tab="lyric">가사</button><button data-tab="sec">송폼</button>
         </div>
-        <div class="nb-ly">
-          <span class="nb-title">가사</span>
-          <select id="nbVerse" aria-label="절"></select>
-          <input type="text" id="nbLy" placeholder="글자" autocomplete="off" enterkeyhint="next">
-          <button class="btn sm" id="nbPrev" aria-label="이전 음표">◀</button>
-          <button class="btn sm" id="nbNext" aria-label="다음 음표">▶</button>
+        <div class="nbpane" data-pane="note">
+          <div class="kgrid">
+            <button data-op="up" title="음 올림"><b>▲</b><span>올림</span></button>
+            <button data-op="down" title="음 내림"><b>▼</b><span>내림</span></button>
+            <button data-op="sharp"><b>♯</b><span>샵</span></button>
+            <button data-op="flat"><b>♭</b><span>플랫</span></button>
+            <button data-op="natural"><b>♮</b><span>제자리</span></button>
+            <button data-op="longer"><b>×2</b><span>길게</span></button>
+            <button data-op="shorter"><b>÷2</b><span>짧게</span></button>
+            <button data-op="dot" id="dotBtn"><b>𝅘𝅥.</b><span id="dotLbl">점 없음</span></button>
+            <button data-op="rest"><b>𝄽</b><span>쉼표로</span></button>
+            <button data-op="delete" class="del"><b>🗑</b><span>삭제</span></button>
+          </div>
         </div>
-        <div class="nb-sec">
-          <span class="nb-title">송폼 구간</span>
-          <button class="btn sm" data-sec="start">⟦ 구간 시작</button>
-          <button class="btn sm" data-sec="end">구간 끝 ⟧</button>
-          <button class="btn sm danger hidden" data-sec="remove" id="secRemove">이 구간 삭제</button>
-          <button class="btn sm hidden" data-sec="cancel" id="secCancel">구간 취소</button>
-          <div class="chips nb-pick hidden" id="secPick">${SEC_PICK.map(t => `<button type="button" class="chip" data-pick="${t}" style="background:${secColor(t)}">${t}<small> ${SEC_NAMES[t]}</small></button>`).join('')}</div>
-          <div class="nb-msg" id="secMsg"></div>
+        <div class="nbpane hidden" data-pane="struct">
+          <div class="kgrid">
+            <button data-st="before"><b>＋◀</b><span>앞에 음</span></button>
+            <button data-st="after"><b>▶＋</b><span>뒤에 음</span></button>
+            <button data-st="split"><b>✂</b><span>나누기</span></button>
+            <button data-st="addbar"><b>＋𝄀</b><span>마디 추가</span></button>
+            <button data-st="delbar" class="del"><b>−𝄀</b><span>마디 삭제</span></button>
+          </div>
         </div>
-        <button class="btn sm" data-op="close" style="margin-left:auto">닫기</button>
+        <div class="nbpane hidden" data-pane="lyric">
+          <div class="nb-ly">
+            <select id="nbVerse" aria-label="절"></select>
+            <input type="text" id="nbLy" placeholder="글자" autocomplete="off" enterkeyhint="next">
+            <button class="btn sm" id="nbPrev" aria-label="이전 음표">◀</button>
+            <button class="btn sm" id="nbNext" aria-label="다음 음표">▶</button>
+          </div>
+        </div>
+        <div class="nbpane hidden" data-pane="sec">
+          <div class="nb-sec">
+            <button class="btn sm" data-sec="start">⟦ 구간 시작</button>
+            <button class="btn sm" data-sec="end">구간 끝 ⟧</button>
+            <button class="btn sm danger hidden" data-sec="remove" id="secRemove">이 구간 삭제</button>
+            <button class="btn sm hidden" data-sec="cancel" id="secCancel">구간 취소</button>
+            <div class="chips nb-pick hidden" id="secPick">${SEC_PICK.map(t => `<button type="button" class="chip" data-pick="${t}" style="background:${secColor(t)}">${t}<small> ${SEC_NAMES[t]}</small></button>`).join('')}</div>
+            <div class="nb-msg" id="secMsg"></div>
+          </div>
+        </div>
       </div>
       <div class="score" id="score"></div>
       <div class="barwarn hidden" id="barWarn"></div>
@@ -1739,6 +1780,24 @@ function viewSongEdit() {
     drawScore(true);
   });
   function hideNoteBar() { editor.sel = null; $('#noteBar').classList.add('hidden'); document.body.classList.remove('nb-open'); }
+  // 수정 도구 탭 (음표 / 추가·마디 / 가사 / 송폼)
+  const setNbTab = t => {
+    editor.nbTab = t;
+    $$('#noteBar .nbtabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+    $$('#noteBar .nbpane').forEach(p => p.classList.toggle('hidden', p.dataset.pane !== t));
+    if (t === 'lyric' && $('#nbLy') && !$('#nbLy').disabled) setTimeout(() => $('#nbLy').focus(), 50);
+  };
+  $$('#noteBar .nbtabs button').forEach(b => b.onclick = () => setNbTab(b.dataset.tab));
+  setNbTab(editor.nbTab || 'note');
+  // 선택한 음표의 점 상태 표시 (선택 표시가 바뀔 때마다)
+  const updateDot = () => {
+    const tok = editor.sel ? s.abc.slice(editor.sel.start, editor.sel.end) : '';
+    const st = dotState(tok);
+    $('#dotLbl').textContent = ['점 없음', '점 1개', '점 2개'][st];
+    $('#dotBtn').classList.toggle('on', st > 0);
+    $('#dotBtn b').textContent = ['♩', '♩.', '♩..'][st];
+  };
+  try { new MutationObserver(updateDot).observe($('#noteLbl'), { childList: true, characterData: true, subtree: true }); } catch {}
 
   // 송폼 구간 (음표 수정 도구 안에서)
   editor.range = editor.range || { start: null, end: null };
