@@ -1095,7 +1095,7 @@ async function filesToPages(files) {
   }
   return pages;
 }
-async function fileToJpeg(file, maxSide = 2000) {
+async function fileToJpeg(file, maxSide = 2400) {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
@@ -1120,39 +1120,147 @@ async function callAI(imgs, prompt, maxTokens = 16000) {
   const provider = s.aiProvider || 'anthropic';
   const key = (s.aiKey || '').trim();
   if (!key) throw new Error('설정에서 AI API 키를 먼저 입력하세요.');
+  let r;
   if (provider === 'gemini') {
     const model = s.aiModel || 'gemini-2.5-flash';
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({ contents: [{ parts: [...imgs.map(d => ({ inline_data: { mime_type: 'image/jpeg', data: d } })), { text: prompt }] }],
-        generationConfig: { temperature: 0.1, maxOutputTokens: maxTokens } })
-    });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.error?.message || ('HTTP ' + r.status));
-    return j.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+    const maxOut = /2\.5|-3|3\./.test(model) ? 32768 : 8192;
+    try {
+      r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify({ contents: [{ parts: [...imgs.map(d => ({ inline_data: { mime_type: 'image/jpeg', data: d } })), { text: prompt }] }],
+          generationConfig: { temperature: 0.1, maxOutputTokens: maxOut } })
+      });
+    } catch { throw new Error('AI 서버에 연결하지 못했어요. 인터넷 연결을 확인하세요.'); }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(aiErr(r.status, j.error?.message));
+    if (j.promptFeedback?.blockReason) throw new Error(`Gemini가 요청을 막았어요 (${j.promptFeedback.blockReason}). 설정에서 Claude로 바꿔 보세요.`);
+    const c = j.candidates?.[0], text = c?.content?.parts?.map(p => p.text || '').join('') || '';
+    if (c?.finishReason === 'RECITATION') throw new Error('Gemini가 저작권 보호 기능으로 가사 출력을 막았어요. 설정에서 AI를 Claude로 바꾸면 대부분 해결돼요.');
+    if (c?.finishReason === 'SAFETY') throw new Error('Gemini가 안전 필터로 응답을 막았어요. 다시 시도하거나 Claude로 바꿔 보세요.');
+    if (c?.finishReason === 'MAX_TOKENS' && !/\|/.test(text)) throw new Error('응답이 너무 길어 잘렸어요. 악보를 더 작게 나눠 올려 주세요.');
+    if (!text.trim()) throw new Error(`AI가 빈 응답을 보냈어요${c?.finishReason ? ` (${c.finishReason})` : ''}. 다시 시도해 주세요.`);
+    return text;
   }
   const model = s.aiModel || 'claude-sonnet-5-5';
-  const r = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-    body: JSON.stringify({ model, max_tokens: maxTokens, messages: [{ role: 'user', content: [
-      ...imgs.map(d => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: d } })),
-      { type: 'text', text: prompt }] }] })
-  });
-  const j = await r.json();
-  if (!r.ok) throw new Error(j.error?.message || ('HTTP ' + r.status));
-  return (j.content || []).map(c => c.text || '').join('');
+  try {
+    r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+      body: JSON.stringify({ model, max_tokens: maxTokens, messages: [{ role: 'user', content: [
+        ...imgs.map(d => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: d } })),
+        { type: 'text', text: prompt }] }] })
+    });
+  } catch { throw new Error('AI 서버에 연결하지 못했어요. 인터넷 연결을 확인하세요.'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(aiErr(r.status, j.error?.message));
+  const text = (j.content || []).map(c => c.text || '').join('');
+  if (j.stop_reason === 'refusal') throw new Error('AI가 이 요청을 처리하지 않았어요. 다른 이미지로 다시 시도해 주세요.');
+  if (!text.trim()) throw new Error('AI가 빈 응답을 보냈어요. 다시 시도해 주세요.');
+  return text;
 }
-
+function aiErr(status, msg) {
+  if (status === 401 || status === 403) return 'AI API 키가 올바르지 않아요. 설정에서 키를 확인하세요.';
+  if (status === 404) return `AI 모델을 찾을 수 없어요. 설정의 모델 이름을 비우거나 확인하세요. (${msg || ''})`;
+  if (status === 429) return 'AI 사용 한도를 넘었어요. 잠시 후 다시 시도하거나 요금제·한도를 확인하세요.';
+  if (status === 413) return '이미지가 너무 커요. 페이지 수를 줄여 주세요.';
+  if (status >= 500) return 'AI 서버가 바빠요. 잠시 후 다시 시도해 주세요.';
+  return msg || ('AI 오류 ' + status);
+}
 function pdfTextHint(pages) {
   const t = pages.map(p => p.text).filter(Boolean).join('\n---\n');
   return t ? `\n\nText extracted from the PDF (reliable spelling of title/lyrics/chords; use it to read the lyrics correctly, but follow the image for placement):\n${t}` : '';
 }
+
+/* ---------- 오선 줄 찾기: 한 페이지를 2줄씩 잘라서 읽기 ---------- */
+async function b64ToCanvas(b64) {
+  const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = 'data:image/jpeg;base64,' + b64; });
+  const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d').drawImage(img, 0, 0); return c;
+}
+function findSystems(c) {
+  const W = c.width, H = c.height, d = c.getContext('2d').getImageData(0, 0, W, H).data, ink = new Float32Array(H);
+  for (let y = 0; y < H; y++) { let n = 0, m = 0; for (let x = 0; x < W; x += 2) { const i = (y * W + x) * 4; if (d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11 < 140) n++; m++; } ink[y] = n / m; }
+  const lines = []; let g = null;
+  for (let y = 0; y < H; y++) if (ink[y] > 0.4) { if (g && y - g[1] <= 3) g[1] = y; else { if (g) lines.push((g[0] + g[1]) / 2); g = [y, y]; } }
+  if (g) lines.push((g[0] + g[1]) / 2);
+  if (lines.length < 8) return null;
+  const gaps = lines.slice(1).map((y, i) => y - lines[i]).sort((a, b) => a - b), sp = gaps[Math.floor(gaps.length * 0.3)];
+  const sys = []; let cur = [lines[0]];
+  for (const y of lines.slice(1)) { if (y - cur[cur.length - 1] < sp * 2.2) cur.push(y); else { sys.push(cur); cur = [y]; } }
+  sys.push(cur);
+  const st = sys.filter(x => x.length >= 4 && x.length <= 6).map(x => [x[0], x[x.length - 1]]);
+  if (st.length < 2) return null;
+  const cuts = [];
+  for (let i = 0; i < st.length - 1; i++) {
+    const a = Math.ceil(st[i][1] + sp), b = Math.floor(st[i + 1][0] - sp); let best = null, run = null;
+    for (let y = a; y < b; y++) {
+      if (ink[y] < 0.002) { if (!run) run = [y, y]; run[1] = y; }
+      else { if (run && (!best || run[1] - run[0] >= best[1] - best[0])) best = run; run = null; }
+    }
+    if (run && (!best || run[1] - run[0] >= best[1] - best[0])) best = run;
+    cuts.push(best ? Math.round((best[0] + best[1]) / 2) : Math.round((st[i][1] + st[i + 1][0]) / 2));
+  }
+  return { systems: st, cuts };
+}
+function cropB64(c, y0, y1) {
+  const o = document.createElement('canvas'); o.width = c.width; o.height = Math.max(1, y1 - y0);
+  const x = o.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, o.width, o.height); x.drawImage(c, 0, -y0);
+  return o.toDataURL('image/jpeg', 0.92).split(',')[1];
+}
+async function splitPages(pages, per = 2) {
+  const parts = [];
+  for (const p of pages) {
+    let c = null; try { c = await b64ToCanvas(p.b64); } catch {}
+    const f = c ? findSystems(c) : null;
+    if (!f || f.systems.length <= per) { parts.push({ b64: p.b64, text: p.text, lines: f?.systems.length || 0 }); continue; }
+    const bounds = [0, ...f.cuts, c.height];
+    for (let i = 0; i < f.systems.length; i += per) {
+      const j = Math.min(i + per, f.systems.length);
+      parts.push({ b64: cropB64(c, bounds[i], bounds[j]), text: p.text, lines: j - i });
+    }
+  }
+  return parts;
+}
+const HEADER_RE = /^(X|T|C|M|L|Q|K|R|Z|N|S|O|A|B|D|F|G|H|I|P|U|V|W):/;
+function splitHeader(abc) {
+  const lines = abc.split('\n'); let k = lines.findIndex(l => isMusicLine(l));
+  if (k < 0) k = lines.length;
+  return { head: lines.slice(0, k).join('\n'), body: lines.slice(k).join('\n') };
+}
+function bodyOnly(txt) {
+  return String(txt || '').replace(/```[a-z]*\n?/gi, '').replace(/```/g, '').replace(/\r/g, '').split('\n')
+    .filter(l => l.trim() && !(HEADER_RE.test(l) && !/^w:/i.test(l)) && !/^%%/.test(l)).join('\n');
+}
 async function recognizeImages(pages, onStep) {
-  const imgs = pages.map(p => p.b64);
-  let abc = cleanAbc(await callAI(imgs, OMR_PROMPT + pdfTextHint(pages)));
+  const say = t => onStep && onStep(t);
+  say('악보 줄을 찾는 중…');
+  const parts = await splitPages(pages);
+  const total = parts.length, lineCount = parts.reduce((a, p) => a + (p.lines || 0), 0);
+  let head = '', bodies = [], fails = [];
+  for (let k = 0; k < total; k++) {
+    say(total > 1 ? `악보 ${lineCount ? lineCount + '줄을 ' : ''}${total}부분으로 나눠 읽는 중… (${k + 1}/${total})` : '악보를 읽는 중… (10~40초)');
+    const hint = parts[k].text ? `\n\nText extracted from this PDF page (reliable spelling of lyrics/chords; follow the image for placement):\n${parts[k].text}` : '';
+    try {
+      if (k === 0) {
+        const abc = cleanAbc(await callAI([parts[0].b64], OMR_PROMPT + (total > 1 ? `\n\nNOTE: This image is only PART 1 of ${total} of the song (the top). Write the full header, then transcribe ONLY the music lines visible in this image.` : '') + hint));
+        const sp = splitHeader(abc); head = sp.head; bodies.push(sp.body);
+      } else {
+        const prompt = `This image is PART ${k + 1} of ${total} of the same Korean worship song lead sheet. The song's ABC header is:
+${head}
+Transcribe ONLY the music lines visible in this image, continuing the same ABC notation rules: one melody voice, chord symbols in quotes before notes, w: lyric lines right after each music line (one Korean syllable per note, separated by spaces, * for notes without syllable, _ for held notes), keep repeats |: :| and endings [1 [2.
+Do NOT repeat the header (no X:, T:, M:, L:, K:, Q: lines). If the key or meter changes in this image, use inline fields like [K:G] or [M:2/4].
+Output ONLY the ABC music lines and w: lines.` + hint;
+        bodies.push(bodyOnly(await callAI([parts[k].b64], prompt)));
+      }
+    } catch (e) {
+      if (k === 0) throw e;
+      fails.push(k + 1); bodies.push(`% ${k + 1}번째 부분을 읽지 못했어요 — ${e.message}`);
+    }
+  }
+  let abc = (head + '\n' + bodies.filter(Boolean).join('\n')).replace(/\n[ \t]*\n+/g, '\n').trim() + '\n';
+  if (!/\|/.test(abc)) throw new Error('악보를 읽지 못했어요. 더 선명한 이미지나 PDF로 다시 시도해 주세요.');
+  recognizeImages.fails = fails;
   if (!hasLyrics(abc)) {
-    onStep && onStep('가사가 빠져서 가사만 한 번 더 읽는 중…');
+    say('가사가 빠져서 가사만 한 번 더 읽는 중…');
     try { abc = await addLyrics(pages, abc); } catch (e) { console.warn(e); }
   }
   return abc;
@@ -1718,7 +1826,7 @@ function viewSongEdit() {
       const t = tempoFromAbc(abc); if (t && !s.tempo) { s.tempo = t; $('#sTempo').value = t; $('#viewTempo').value = t; }
       s.sections = [];
       editor.range = { start: null, end: null }; editor.verse = 0; drawScore(); drawLyrics();
-      msg.className = 'status-msg'; msg.textContent = '✅ 인식 완료 — 원본과 비교해서 틀린 음표를 탭해 고쳐 주세요.';
+      msg.className = 'status-msg'; msg.textContent = (recognizeImages.fails?.length ? `⚠️ ${recognizeImages.fails.join(', ')}번째 부분은 읽지 못했어요(ABC 코드에 표시). 나머지는 ` : '') + '✅ 인식 완료 — 원본과 비교해서 틀린 음표를 탭해 고쳐 주세요.';
     } catch (e) {
       msg.className = 'status-msg'; msg.textContent = '⚠️ ' + e.message;
     } finally { btn.disabled = false; }
