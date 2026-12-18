@@ -97,6 +97,13 @@ body.nb-open .zoombar{display:none}
 @keyframes spin{to{transform:rotate(360deg)}}
 .thumbs{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .thumbs img{height:70px;border-radius:6px;border:1px solid var(--line)}
+.thumb{position:relative}
+.thumb .tn{position:absolute;left:3px;top:3px;background:rgba(15,23,42,.75);color:#fff;font-size:11px;font-weight:800;border-radius:6px;padding:1px 5px}
+.thumb .tx{position:absolute;right:-6px;top:-6px;width:22px;height:22px;border-radius:50%;border:0;background:#dc2626;color:#fff;font-size:12px;font-weight:800;cursor:pointer;line-height:22px;padding:0}
+.thumb .tl{position:absolute;left:-6px;bottom:-6px;width:22px;height:22px;border-radius:50%;border:0;background:#1e293b;color:#fff;font-size:11px;cursor:pointer;line-height:22px;padding:0}
+.upbtns{display:flex;gap:8px;flex-wrap:wrap}
+.upbtns label{margin:0;flex:1;min-width:130px;color:var(--ink);font-size:14px}
+.upbtns input[type=file]{display:none!important}
 .item{border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:10px}
 .itemhead{display:flex;align-items:center;gap:6px;margin-bottom:8px}
 .num{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;background:var(--pri);color:#fff;font-weight:800;font-size:13px;flex:none}
@@ -1210,7 +1217,11 @@ function viewSongEdit() {
     <div class="card ed">
       <h3>① 악보 이미지·PDF → 오선지 악보</h3>
       <p class="hint">악보 사진, 이미지, PDF를 올리면 AI가 음표·코드·가사를 읽어 오선지 악보로 옮깁니다. 여러 장이면 순서대로 함께 선택하세요. PDF는 페이지마다 고해상도로 변환해서 읽어요.</p>
-      <input type="file" id="sImg" accept="image/*,application/pdf,.pdf" multiple>
+      <div class="upbtns">
+        <label class="btn">📷 사진·이미지 추가<input type="file" id="sImg" accept="image/*" multiple hidden></label>
+        <label class="btn">📄 PDF 추가<input type="file" id="sPdf" accept="application/pdf,.pdf" multiple hidden></label>
+      </div>
+      <p class="hint" style="margin:6px 0 0">여러 장이면 한 번에 여러 장 고르거나, 버튼을 여러 번 눌러 차례로 추가하세요. ◀로 순서를 바꾸고 ✕로 뺄 수 있어요.</p>
       <div class="thumbs" id="thumbs"></div>
       <button class="btn acc block" id="omr" style="margin-top:10px">AI로 악보 인식</button>
       <button class="btn block" id="omrLy" style="margin-top:6px">가사만 다시 인식 (음표는 그대로)</button>
@@ -1302,19 +1313,32 @@ function viewSongEdit() {
 
   // 이미지 인식
   editor.pages = editor.pages || [];
-  $('#sImg').onchange = async e => {
-    const files = [...e.target.files]; if (!files.length) return;
+  // 고른 파일은 기존 목록 뒤에 계속 추가 (한 장씩 여러 번 골라도 됨)
+  const drawThumbs = () => {
+    const box = $('#thumbs'), n = editor.pages.length;
+    box.innerHTML = editor.pages.map((p, i) => `<div class="thumb"><img src="${p.thumb}" alt="${esc(p.name)}" title="${esc(p.name)}">
+      <span class="tn">${i + 1}</span><button type="button" class="tx" data-tx="${i}" aria-label="빼기">✕</button>
+      ${i ? `<button type="button" class="tl" data-tl="${i}" aria-label="앞으로">◀</button>` : ''}</div>`).join('')
+      + (n > 1 ? `<button type="button" class="btn sm" id="thClr" style="align-self:center">모두 지우기</button>` : '');
+    box.querySelectorAll('[data-tx]').forEach(b => b.onclick = () => { editor.pages.splice(+b.dataset.tx, 1); drawThumbs(); pagesMsg(); });
+    box.querySelectorAll('[data-tl]').forEach(b => b.onclick = () => { const i = +b.dataset.tl; [editor.pages[i - 1], editor.pages[i]] = [editor.pages[i], editor.pages[i - 1]]; drawThumbs(); });
+    const c = $('#thClr'); if (c) c.onclick = () => { editor.pages = []; drawThumbs(); pagesMsg(); };
+  };
+  const pagesMsg = () => { const m = $('#omrMsg'); m.className = 'status-msg'; m.textContent = editor.pages.length ? `${editor.pages.length}페이지 준비 — 더 추가하거나 [AI로 악보 인식]을 누르세요.` : ''; };
+  const addFiles = async e => {
+    const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
     const msg = $('#omrMsg'), btn = $('#omr');
     msg.className = 'status-msg busy'; msg.textContent = '파일을 준비하는 중…'; btn.disabled = true;
     try {
-      editor.pages = await filesToPages(files);
-      $('#thumbs').innerHTML = editor.pages.map(p => `<img src="${p.thumb}" alt="${esc(p.name)}" title="${esc(p.name)}">`).join('');
-      msg.className = 'status-msg'; msg.textContent = `${editor.pages.length}페이지 준비 완료 — [AI로 악보 인식]을 누르세요.`;
+      editor.pages = [...editor.pages, ...await filesToPages(files)];
+      if (editor.pages.length > 12) { editor.pages = editor.pages.slice(0, 12); toast('한 번에 12페이지까지 인식할 수 있어요'); }
+      drawThumbs(); pagesMsg();
     } catch (err) {
-      console.error(err); editor.pages = []; $('#thumbs').innerHTML = '';
-      msg.className = 'status-msg'; msg.textContent = '⚠️ 파일을 읽지 못했습니다: ' + err.message;
+      console.error(err); msg.className = 'status-msg'; msg.textContent = '⚠️ 파일을 읽지 못했습니다: ' + err.message;
     } finally { btn.disabled = false; }
   };
+  $('#sImg').onchange = addFiles; $('#sPdf').onchange = addFiles;
+  if (editor.pages.length) { drawThumbs(); pagesMsg(); }
   $('#omrLy').onclick = async () => {
     if (!editor.pages.length) { toast('먼저 같은 악보 이미지나 PDF를 선택하세요'); return; }
     if (!s.abc.trim()) { toast('먼저 악보를 인식하세요'); return; }
