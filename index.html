@@ -842,8 +842,9 @@ function enablePinch(el) {
 function renderScore(el, abc, o = {}) {
   const per = Number(Settings.get().perLine ?? 4);
   const z = getZoom();
-  const w = o.export ? 760 : Math.round(Math.max(180, Math.min(1400, ((el.clientWidth || 360) - 24) / z)));
-  const perLine = o.export ? per : Math.max(1, Math.min(8, Math.round(per * w / 760)));
+  // PDF도 화면의 확대·축소 배율을 그대로 반영 (확대 = 한 줄 마디 수↓, 음표 크게)
+  const w = o.export ? Math.round(Math.max(300, Math.min(1500, 760 / z))) : Math.round(Math.max(180, Math.min(1400, ((el.clientWidth || 360) - 24) / z)));
+  const perLine = Math.max(1, Math.min(8, Math.round(per * w / 760)));
   const params = {
     add_classes: true,
     visualTranspose: o.transpose || 0,
@@ -2441,7 +2442,6 @@ function viewSetlistView() {
       <div class="hint" style="margin:4px 0 0">${esc(sl.date || '')}${sl.leader ? ' · 인도 ' + esc(sl.leader) : ''}</div>
       ${sl.memo ? `<div class="memo">${esc(sl.memo).replace(/\n/g, '<br>')}</div>` : ''}
       <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:12px">
-        <label class="check"><input type="checkbox" id="optCover" ${s.pdfCover !== false ? 'checked' : ''}> 표지(곡 순서표) 포함</label>
         <label class="check"><input type="checkbox" id="optNew" ${s.pdfNewPage !== false ? 'checked' : ''}> 곡마다 새 페이지</label>
       </div>
       <div class="status-msg" id="pdfMsg"></div>
@@ -2459,12 +2459,11 @@ function viewSetlistView() {
     toast('콘티를 복제했어요 — 날짜와 곡을 바꿔 보세요');
     go('setlist-edit', saved.id);
   };
-  $('#optCover').onchange = e => Settings.set({ pdfCover: e.target.checked });
   $('#optNew').onchange = e => Settings.set({ pdfNewPage: e.target.checked });
   $('#pdf').onclick = async () => {
     const btn = $('#pdf'), msg = $('#pdfMsg');
     btn.disabled = true; msg.className = 'status-msg busy'; msg.textContent = 'PDF 만드는 중…';
-    try { await exportPdf(cur, { cover: $('#optCover').checked, newPage: $('#optNew').checked }); msg.className = 'status-msg'; msg.textContent = '✅ PDF를 저장했습니다.'; }
+    try { await exportPdf(cur, { cover: false, newPage: $('#optNew').checked }); msg.className = 'status-msg'; msg.textContent = `✅ PDF를 저장했습니다 (화면 배율 ${Math.round(getZoom() * 100)}% 그대로).`; }
     catch (e) { console.error(e); msg.className = 'status-msg'; msg.textContent = '⚠️ PDF 실패: ' + e.message; }
     finally { btn.disabled = false; }
   };
