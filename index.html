@@ -1,0 +1,2464 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1e293b">
+<title>찬양 콘티</title>
+<!--
+  ============================================================
+  찬양 콘티 — 단일 HTML 앱 (Firebase 로그인 · 팀 · 실시간 공유)
+  ------------------------------------------------------------
+  [배포 순서]
+  1) Firebase 콘솔(console.firebase.google.com) → 프로젝트 만들기 → 웹 앱(</>) 추가 → firebaseConfig 복사
+  2) 아래 <script> 맨 위 FIREBASE_CONFIG 에 붙여넣기
+  3) Authentication → 시작하기 → 로그인 방법: "Google", "이메일/비밀번호" 사용 설정
+  4) Firestore Database → 데이터베이스 만들기(서울 asia-northeast3 권장) → 규칙 탭에
+     함께 드린 firestore.rules 내용을 붙여넣고 [게시]
+  5) 이 파일을 index.html 로 호스팅에 올리기 (Firebase Hosting / GitHub Pages / Netlify 등)
+  6) Firebase 호스팅이 아니면: Authentication → 설정 → 승인된 도메인에 내 사이트 주소 추가
+  7) 배포한 주소로 접속 → 가입 → 팀 만들기 → 설정 → 팀원 초대 링크 보내기
+
+  역할: 인도자(모든 권한·팀원 관리) / 메인건반(곡·콘티 편집, 라이브 진행) / 팀원(보기)
+  데이터: teams/{팀}/members·songs·setlists, users/{uid}
+  FIREBASE_CONFIG가 비어 있으면 로그인 없이 이 기기(localStorage)에만 저장됩니다.
+  ============================================================
+-->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/abcjs@6.6.2/abcjs-audio.css">
+<script src="https://cdn.jsdelivr.net/npm/abcjs@6.6.2/dist/abcjs-basic-min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
+<style>
+:root{
+  --bg:#f4f5f7; --card:#fff; --ink:#0f172a; --sub:#64748b; --line:#e2e8f0;
+  --pri:#1e293b; --acc:#e11d48; --ok:#059669; --r:14px;
+  --font:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Pretendard","Noto Sans KR","Malgun Gothic",sans-serif;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);font-size:15px}
+button,input,select,textarea{font:inherit;color:inherit}
+header.top{position:sticky;top:0;z-index:20;background:var(--pri);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 16px 0}
+.top .brand{display:flex;align-items:center;gap:8px;font-weight:800;font-size:18px;letter-spacing:-.3px}
+.top .status{margin-left:auto;font-size:12px;font-weight:500;opacity:.85;display:flex;align-items:center;gap:6px}
+.dot{width:8px;height:8px;border-radius:50%;background:#94a3b8}
+.dot.on{background:#34d399}
+nav.tabs{display:flex;gap:4px;margin-top:8px}
+nav.tabs button{flex:1;background:none;border:0;color:#cbd5e1;padding:10px 0 12px;font-weight:600;border-bottom:3px solid transparent;cursor:pointer}
+nav.tabs button.on{color:#fff;border-color:var(--acc)}
+main{max-width:860px;margin:0 auto;padding:14px 12px 120px}
+.card{background:var(--card);border-radius:var(--r);padding:14px;margin-bottom:12px;box-shadow:0 1px 2px rgba(15,23,42,.06)}
+.card h3{margin:0 0 10px;font-size:15px}
+.hint{color:var(--sub);font-size:13px;margin:0 0 10px;line-height:1.5}
+label{display:block;font-size:12px;color:var(--sub);font-weight:600;margin-bottom:8px}
+label>input,label>select,label>textarea{display:block;width:100%;margin-top:4px}
+input[type=text],input[type=number],input[type=date],input[type=password],input[type=search],select,textarea{
+  border:1px solid var(--line);border-radius:10px;padding:10px 11px;background:#fff;width:100%;font-size:15px;outline:none}
+input:focus,select:focus,textarea:focus{border-color:#94a3b8}
+textarea{resize:vertical;min-height:70px}
+textarea.code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;min-height:220px;line-height:1.45}
+.row{display:flex;gap:10px}
+.row>*{flex:1;min-width:0}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);background:#fff;border-radius:10px;padding:9px 14px;font-weight:600;cursor:pointer;white-space:nowrap}
+.btn.pri{background:var(--pri);color:#fff;border-color:var(--pri)}
+.btn.acc{background:var(--acc);color:#fff;border-color:var(--acc)}
+.btn.danger{color:#dc2626;border-color:#fecaca}
+.btn.sm{padding:6px 10px;font-size:13px;border-radius:8px}
+.btn.block{width:100%}
+.btn:disabled{opacity:.5}
+.bar{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.bar .sp{flex:1}
+.list .it{display:block;width:100%;text-align:left;background:var(--card);border:0;border-radius:var(--r);padding:13px 14px;margin-bottom:8px;cursor:pointer;box-shadow:0 1px 2px rgba(15,23,42,.06)}
+.it .t{font-weight:700;font-size:16px}
+.it .s{color:var(--sub);font-size:13px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it .k{float:right;font-size:12px;font-weight:700;background:#f1f5f9;border-radius:6px;padding:2px 7px;margin-left:8px}
+.empty{text-align:center;color:var(--sub);padding:40px 10px}
+.fab{position:fixed;right:18px;bottom:calc(env(safe-area-inset-bottom) + 18px);z-index:30;border-radius:999px;padding:14px 20px;box-shadow:0 6px 18px rgba(0,0,0,.2)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:0;border-radius:999px;padding:5px 11px;font-size:13px;font-weight:700;color:#fff;cursor:pointer;line-height:1.3}
+.chip.ghost{background:#fff!important;border:1.5px solid currentColor}
+.chip.sel{outline:3px solid #fde68a}
+.score{overflow-x:auto;touch-action:pan-x pan-y;background:#fff;border-radius:10px;border:1px solid var(--line);min-height:60px}
+.score svg{display:block}
+.notebar{position:fixed;left:0;right:0;bottom:0;z-index:40;display:flex;flex-wrap:wrap;gap:6px;background:#fff7ed;border-top:1px solid #fdba74;border-radius:16px 16px 0 0;padding:10px 12px calc(env(safe-area-inset-bottom) + 10px);max-height:48vh;overflow:auto;box-shadow:0 -6px 20px rgba(0,0,0,.12);max-width:860px;margin:0 auto}
+body.nb-open main{padding-bottom:52vh}
+body.nb-open .zoombar{display:none}
+.notebar .lbl{font-size:12px;color:#9a3412;font-weight:700;width:100%}
+.hidden{display:none!important}
+.nb-sec{width:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px;border-top:1px dashed #fdba74;padding-top:8px;margin-top:2px}
+.nb-title{font-size:12px;font-weight:800;color:#9a3412;margin-right:2px}
+.nb-pick{width:100%}
+.nb-pick .chip small{font-weight:500;opacity:.85;font-size:11px}
+.nb-msg{width:100%;font-size:12px;color:#9a3412;min-height:0}
+.nb-msg:empty{display:none}
+.secrow{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.secrow:last-child{border-bottom:0}
+.secrow .sp{flex:1;color:var(--sub);font-size:13px}
+.status-msg{font-size:13px;color:var(--sub);margin-top:8px;min-height:18px}
+.status-msg.busy::before{content:"";display:inline-block;width:12px;height:12px;border:2px solid #cbd5e1;border-top-color:var(--acc);border-radius:50%;margin-right:6px;vertical-align:-2px;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.thumbs{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.thumbs img{height:70px;border-radius:6px;border:1px solid var(--line)}
+.item{border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:10px}
+.itemhead{display:flex;align-items:center;gap:6px;margin-bottom:8px}
+.num{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;background:var(--pri);color:#fff;font-weight:800;font-size:13px;flex:none}
+.itemhead .t{font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.formchips{min-height:34px;padding:6px;border:1px dashed var(--line);border-radius:10px;margin:4px 0 6px}
+.songblock{background:#fff;border-radius:var(--r);padding:14px;margin-bottom:14px}
+.songhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.songhead h2{margin:0;font-size:20px;flex:1;min-width:0}
+.meta{font-weight:700;font-size:13px;background:#f1f5f9;border-radius:8px;padding:4px 9px}
+.memo{font-size:13px;color:#9a3412;background:#fff7ed;border-radius:8px;padding:6px 9px;margin-top:8px}
+.ytwrap{position:relative;width:100%;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#000;margin-top:8px}
+.ytwrap iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.ytthumb{position:relative;display:block;width:100%;max-width:360px;aspect-ratio:16/9;border:0;padding:0;border-radius:10px;overflow:hidden;background:#000;cursor:pointer;margin-top:8px}
+.ytthumb img{width:100%;height:100%;object-fit:cover;display:block;opacity:.9}
+.ytthumb span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:58px;height:40px;border-radius:12px;background:#ff0033;color:#fff;font-size:18px;display:flex;align-items:center;justify-content:center}
+.ytopen{display:inline-block;font-size:13px;font-weight:600;color:#dc2626;margin-top:6px;text-decoration:none}
+.btn.yt{color:#dc2626;border-color:#fecaca;padding:4px 10px;font-size:13px}
+.lyrow{padding:8px 0;border-bottom:1px solid var(--line)}
+.lyrow:last-child{border-bottom:0}
+.lyhead{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--sub);font-weight:700;margin-bottom:4px}
+.lyhead .ch{font-weight:500;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lyhead .cnt{flex:none}
+.lyhead .cnt.warn{color:#d97706}
+.lyhead .cnt.ok{color:var(--ok)}
+.nb-ly{width:100%;display:flex;align-items:center;gap:6px;border-top:1px dashed #fdba74;padding-top:8px}
+.nb-ly input{flex:1;min-width:0;padding:8px 10px;font-size:16px}
+.nb-ly select{width:auto;padding:7px 6px;font-size:14px}
+.formline{margin:10px 0}
+body.ro .ed{display:none!important}
+body.perf header.top,body.perf .bar,body.perf #slTop,body.perf .songhead .btn,body.perf .formline .btn,body.perf .ytbox,body.perf .livectl,body.perf #liveMsg{display:none!important}
+body.perf{background:#fff}
+body.perf main{max-width:none;padding:calc(env(safe-area-inset-top) + 6px) 6px 70px}
+body.perf .songblock{padding:8px 6px;margin-bottom:10px;box-shadow:none;border-bottom:2px solid var(--line);border-radius:0}
+body.perf .songblock.livecur{box-shadow:inset 4px 0 0 #fda4af}
+.perfbox{position:fixed;top:calc(env(safe-area-inset-top) + 8px);right:8px;z-index:80;width:min(52vw,280px);background:rgba(15,23,42,.9);color:#fff;border-radius:14px;padding:8px 10px;box-shadow:0 6px 20px rgba(0,0,0,.25);transition:background .2s}
+.perfbox .pnow{font-size:11px;font-weight:700;opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.perfbox .pmsg{font-size:15px;font-weight:800;line-height:1.3;margin-top:2px;word-break:keep-all}
+.perfbox .pby{font-size:11px;opacity:.75}
+.perfbox.hot{background:#be123c;animation:hot .5s ease-in-out 8 alternate}
+.perfbox.hot .pmsg{font-size:24px}
+.perfbox.chk{background:#d97706}
+@keyframes hot{to{transform:scale(1.05)}}
+.perfbox .pmenu{margin-top:6px;width:100%;background:rgba(255,255,255,.15);color:#fff;border:0;border-radius:8px;padding:6px;font-weight:700;font-size:13px}
+.perfmenu{position:fixed;right:8px;z-index:81;width:min(94vw,360px);max-height:70vh;overflow:auto;background:#fff;border-radius:16px;padding:10px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+.perfmenu .g{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.perfmenu .g button{border:0;border-radius:10px;padding:12px 6px;font-weight:800;font-size:14px;background:#fee2e2;color:#9f1239;cursor:pointer}
+.perfmenu .g button.nav{background:#e2e8f0;color:#0f172a}
+.perfmenu .row{margin-top:8px}
+.perfx{position:fixed;top:calc(env(safe-area-inset-top) + 8px);left:8px;z-index:80;width:38px;height:38px;border-radius:50%;border:0;background:rgba(15,23,42,.55);color:#fff;font-size:18px;cursor:pointer}
+.flashm{animation:flm .45s ease-in-out 12 alternate}
+@keyframes flm{to{fill-opacity:.05}}
+.authwrap{min-height:70vh;display:flex;align-items:center;justify-content:center}
+.authcard{background:#fff;border-radius:18px;padding:22px 18px;width:100%;max-width:400px;box-shadow:0 1px 3px rgba(15,23,42,.08)}
+.authcard h2{margin:6px 0 4px;font-size:22px;text-align:center}
+.authcard .sub{color:var(--sub);text-align:center;font-size:14px;margin:0 0 18px;line-height:1.5}
+.gbtn{background:#fff;border:1px solid #cbd5e1;font-size:15px;padding:12px}
+.gbtn b{font-size:18px;color:#4285f4}
+.or{display:flex;align-items:center;gap:10px;color:var(--sub);font-size:12px;margin:16px 0 12px}
+.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
+.authcard input{margin-bottom:8px}
+.warnbox{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.5;margin-bottom:14px}
+.mrow{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+.mrow:last-child{border-bottom:0}
+.mrow .nm{flex:1;min-width:0}
+.mrow .nm small{display:block;color:var(--sub);font-size:12px;overflow:hidden;text-overflow:ellipsis}
+.mrow select{width:auto;padding:6px 8px;font-size:13px}
+.rolechip{font-size:12px;font-weight:700;border-radius:999px;padding:3px 9px;background:#f1f5f9}
+#liveBar{display:none;align-items:center;gap:8px;background:#be123c;color:#fff;font-size:13px;font-weight:700;padding:7px 14px;margin:0 -16px}
+#liveBar.on{display:flex}
+#liveBar .dotl{width:8px;height:8px;border-radius:50%;background:#fff;animation:blink 1.2s infinite}
+#liveBar .txt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#liveBar label{display:flex;align-items:center;gap:4px;font-weight:600;font-size:12px;flex:none;white-space:nowrap;color:#fff;margin:0}
+@keyframes blink{50%{opacity:.25}}
+.chip.now{outline:3px solid #fde047;outline-offset:2px;animation:pulse 1.4s infinite}
+@keyframes pulse{50%{outline-color:#f59e0b}}
+.songblock.livecur{box-shadow:0 0 0 3px #fda4af}
+.songblock.flash{animation:flash 1.6s}
+@keyframes flash{0%,40%{background:#fef9c3}}
+.livectl{position:fixed;left:0;right:0;bottom:0;z-index:38;display:flex;align-items:center;gap:6px;background:#1e293b;color:#fff;padding:8px 10px calc(env(safe-area-inset-bottom) + 8px);max-width:860px;margin:0 auto;border-radius:16px 16px 0 0}
+.livectl button{background:#334155;border:0;color:#fff;border-radius:10px;height:44px;min-width:44px;padding:0 10px;font-weight:800;font-size:15px;cursor:pointer}
+.livectl button.k{font-size:13px}
+.livectl .now{flex:1;min-width:0;font-size:13px;font-weight:700;text-align:center;line-height:1.3;overflow:hidden}
+.livectl .now small{display:block;font-weight:500;opacity:.75;font-size:11px}
+body.live-on main{padding-bottom:140px}
+body.live-on .zoombar{bottom:calc(env(safe-area-inset-bottom) + 84px)}
+#liveMsg{position:fixed;left:50%;top:120px;transform:translateX(-50%) scale(.9);z-index:70;background:#be123c;color:#fff;font-size:26px;font-weight:900;padding:16px 26px;border-radius:18px;opacity:0;pointer-events:none;transition:.25s;box-shadow:0 10px 30px rgba(190,18,60,.35);text-align:center;max-width:90vw}
+#liveMsg.show{opacity:1;transform:translateX(-50%) scale(1)}
+#liveMsg small{display:block;font-size:12px;font-weight:600;opacity:.85;margin-top:4px}
+.formrow{display:flex;align-items:center;gap:8px}
+.formrow .chips{flex:1;min-width:0}
+.formlbl{font-size:12px;font-weight:700;color:var(--sub);flex:none}
+.formedit{margin-top:8px;padding:10px;border:1px dashed var(--line);border-radius:12px;background:#f8fafc}
+.modal{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:50;display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:#fff;width:100%;max-width:560px;max-height:80vh;border-radius:18px 18px 0 0;padding:14px;display:flex;flex-direction:column}
+.sheet .list{overflow:auto;margin-top:10px}
+.sheet .list .it{box-shadow:none;border:1px solid var(--line)}
+#toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%) translateY(20px);background:#0f172a;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;pointer-events:none;transition:.25s;z-index:60;max-width:90vw;text-align:center}
+#toast.show{opacity:1;transform:translateX(-50%)}
+#pdfStage{position:fixed;left:-12000px;top:0;width:820px;background:#fff}
+.abcjs-inline-audio{margin-top:8px;border-radius:10px}
+.zoombar{position:fixed;right:14px;bottom:calc(env(safe-area-inset-bottom) + 18px);z-index:35;display:flex;align-items:center;gap:2px;background:#1e293b;color:#fff;border-radius:999px;padding:4px;box-shadow:0 6px 18px rgba(0,0,0,.25)}
+.zoombar button{background:none;border:0;color:#fff;width:40px;height:40px;border-radius:50%;font-size:22px;font-weight:700;cursor:pointer;line-height:1}
+.zoombar button:active{background:rgba(255,255,255,.15)}
+.zoombar .zv{min-width:52px;text-align:center;font-size:13px;font-weight:700;background:none;border:0;color:#fff;cursor:pointer}
+.score.pinching svg{transform-origin:0 0}
+details summary{cursor:pointer;font-weight:600;font-size:14px;padding:6px 0}
+.legend{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:var(--sub);margin-top:6px}
+.legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;background:var(--c);margin-right:4px;vertical-align:-1px}
+.check{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink);font-weight:500}
+.check input{width:18px;height:18px}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">🎼 찬양 콘티
+    <span class="status"><span class="dot" id="syncDot"></span><span id="syncTxt">연결 중…</span></span>
+  </div>
+  <div id="liveBar"><span class="dotl"></span><span class="txt" id="liveTxt">LIVE</span>
+    <label><input type="checkbox" id="liveFollow"> 따라가기</label></div>
+  <nav class="tabs">
+    <button data-tab="setlists" class="on">콘티</button>
+    <button data-tab="songs">곡 라이브러리</button>
+    <button data-tab="settings">설정</button>
+  </nav>
+</header>
+<main id="app"></main>
+<div id="toast"></div>
+<div id="liveMsg"></div>
+<div id="pdfStage" aria-hidden="true"></div>
+
+<script>
+/* ===================== 설정 (여기에 Firebase config 붙여넣기) ===================== */
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyBDdJ_V5WwUO2vzHK_dYOjyG3L72W62s4M",
+  authDomain: "conti-b8d7a.firebaseapp.com",
+  projectId: "conti-b8d7a",
+  storageBucket: "conti-b8d7a.firebasestorage.app",
+  messagingSenderId: "1040002343669",
+  appId: "1:1040002343669:web:f18109f18fc0b189ef9bbc"
+};
+/* 예:
+const FIREBASE_CONFIG = {
+  apiKey: "AIza...",
+  authDomain: "my-conti.firebaseapp.com",
+  projectId: "my-conti",
+  storageBucket: "my-conti.appspot.com",
+  messagingSenderId: "123",
+  appId: "1:123:web:abc"
+};
+*/
+const DEFAULT_TEAM = 'worship';
+const FIREBASE_VER = '10.12.2';
+
+/* ===================== 유틸 ===================== */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const clone = o => JSON.parse(JSON.stringify(o));
+function toast(msg, ms = 2400) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), ms);
+}
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+const today = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+
+const Settings = {
+  get() { try { return JSON.parse(localStorage.getItem('conti.settings')) || {}; } catch { return {}; } },
+  set(p) { const s = { ...this.get(), ...p }; try { localStorage.setItem('conti.settings', JSON.stringify(s)); } catch {} return s; }
+};
+function teamCode() {
+  const q = new URLSearchParams(location.search).get('team');
+  if (q) Settings.set({ team: q });
+  return (Settings.get().team || DEFAULT_TEAM).trim() || DEFAULT_TEAM;
+}
+
+/* ===================== 저장소 (Firebase / 로컬) ===================== */
+const ROLE_NAME = { leader: '인도자', keys: '메인건반', member: '팀원' };
+const canEdit = () => Store.mode === 'local' || Store.role === 'leader' || Store.role === 'keys';
+const canManage = () => Store.mode === 'local' || Store.role === 'leader';
+function randCode(n = 10) { const a = 'abcdefghjkmnpqrstuvwxyz23456789'; const r = crypto.getRandomValues(new Uint8Array(n)); return [...r].map(x => a[x % a.length]).join(''); }
+
+const Store = {
+  mode: 'local', team: '', fb: null, user: null, role: 'leader', teamInfo: null, members: [], unsubs: [],
+  data: { songs: [], setlists: [] },
+  onChange: () => {},
+  async init() {
+    let cfg = FIREBASE_CONFIG;
+    const s = Settings.get();
+    if (s.firebaseConfig) { try { cfg = parseConfig(s.firebaseConfig); } catch {} }
+    if (cfg && cfg.apiKey) {
+      try { await this.initFirebase(cfg); this.mode = 'online'; return; }
+      catch (e) { console.error(e); toast('온라인 연결 실패 — 이 기기에만 저장합니다 (' + (e.code || e.message) + ')', 4000); }
+    }
+    this.mode = 'local'; this.team = teamCode(); this.role = 'leader'; this.loadLocal();
+  },
+  key(c) { return `conti.${this.team}.${c}`; },
+  loadLocal() {
+    for (const c of ['songs', 'setlists']) {
+      try { this.data[c] = JSON.parse(localStorage.getItem(this.key(c))) || []; } catch { this.data[c] = []; }
+    }
+    this.onChange();
+  },
+  saveLocal(c) {
+    try { localStorage.setItem(this.key(c), JSON.stringify(this.data[c])); }
+    catch { toast('기기 저장 공간이 부족합니다'); }
+  },
+  async initFirebase(cfg) {
+    const base = `https://www.gstatic.com/firebasejs/${FIREBASE_VER}/`;
+    const [A, F, Au] = await Promise.all([
+      import(base + 'firebase-app.js'), import(base + 'firebase-firestore.js'), import(base + 'firebase-auth.js')]);
+    const app = A.initializeApp(cfg);
+    const auth = Au.getAuth(app); auth.languageCode = 'ko';
+    let db;
+    try { db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) }); }
+    catch { db = F.getFirestore(app); }
+    this.fb = { F, Au, db, auth };
+  },
+  closeTeam() {
+    this.unsubs.forEach(u => { try { u(); } catch {} }); this.unsubs = [];
+    this.team = ''; this.teamInfo = null; this.members = []; this.role = null;
+    this.data = { songs: [], setlists: [] };
+  },
+  /* 팀 열기: 내 멤버 정보 → 팀 정보·팀원·곡·콘티 실시간 구독 */
+  async openTeam(tid) {
+    this.closeTeam();
+    const { F, db } = this.fb, me = this.user.uid;
+    const sub = (ref, cb) => new Promise((res, rej) => {
+      let first = true;
+      this.unsubs.push(F.onSnapshot(ref, snap => { cb(snap); if (first) { first = false; res(); } },
+        err => { if (first) { first = false; rej(err); } else console.warn(err); }));
+    });
+    const mine = await F.getDoc(F.doc(db, 'teams', tid, 'members', me)).catch(() => null);
+    if (!mine || !mine.exists()) throw Object.assign(new Error('이 팀의 멤버가 아니에요'), { code: 'not-member' });
+    this.team = tid; this.role = mine.data().role; Settings.set({ lastTeam: tid });
+    await Promise.all([
+      sub(F.doc(db, 'teams', tid, 'members', me), d => {
+        const r = d.exists() ? d.data().role : null;
+        if (r !== this.role) { this.role = r; this.onChange('me'); }
+      }),
+      sub(F.doc(db, 'teams', tid), d => { this.teamInfo = d.exists() ? { ...d.data(), id: d.id } : null; this.onChange('team'); }),
+      sub(F.collection(db, 'teams', tid, 'members'), snap => { this.members = snap.docs.map(d => ({ ...d.data(), uid: d.id })); this.onChange('members'); }),
+      ...['songs', 'setlists'].map(c => sub(F.collection(db, 'teams', tid, c), snap => {
+        this.data[c] = snap.docs.map(d => ({ ...d.data(), id: d.id })); this.onChange(c);
+      }))
+    ]);
+    this.onChange('open');
+  },
+  async myTeams() {
+    const { F, db } = this.fb;
+    const d = await F.getDoc(F.doc(db, 'users', this.user.uid)).catch(() => null);
+    return (d && d.exists() && d.data().teams) || {};
+  },
+  async forgetTeam(tid) {
+    const { F, db } = this.fb;
+    await F.setDoc(F.doc(db, 'users', this.user.uid), { teams: { [tid]: F.deleteField() } }, { merge: true }).catch(() => {});
+  },
+  async createTeam(name, myName) {
+    const { F, db } = this.fb, u = this.user, tid = uid();
+    await F.setDoc(F.doc(db, 'teams', tid), { name, owner: u.uid, inviteCode: randCode(), createdAt: Date.now() });
+    await F.setDoc(F.doc(db, 'teams', tid, 'members', u.uid), { role: 'leader', name: myName, email: u.email || '', joinedAt: Date.now() });
+    await F.setDoc(F.doc(db, 'users', u.uid), { teams: { [tid]: name } }, { merge: true });
+    return tid;
+  },
+  async joinTeam(tid, code, myName, teamName) {
+    const { F, db } = this.fb, u = this.user;
+    const ref = F.doc(db, 'teams', tid, 'members', u.uid);
+    const ex = await F.getDoc(ref).catch(() => null);
+    if (!ex || !ex.exists()) await F.setDoc(ref, { role: 'member', name: myName, email: u.email || '', invite: code, joinedAt: Date.now() });
+    await F.setDoc(F.doc(db, 'users', u.uid), { teams: { [tid]: teamName } }, { merge: true });
+  },
+  teamDoc(...p) { const { F, db } = this.fb; return F.doc(db, 'teams', this.team, ...p); },
+  save(c, obj) {
+    obj = clone(obj);
+    obj.updatedAt = Date.now();
+    if (!obj.id) { obj.id = uid(); obj.createdAt = Date.now(); }
+    if (this.mode === 'online') {
+      const { F } = this.fb; const { id, ...rest } = obj;
+      F.setDoc(this.teamDoc(c, id), rest).catch(e => toast('저장 실패: ' + (e.code === 'permission-denied' ? '편집 권한이 없어요' : e.code)));
+    } else {
+      const arr = this.data[c]; const i = arr.findIndex(x => x.id === obj.id);
+      if (i >= 0) arr[i] = obj; else arr.push(obj);
+      this.saveLocal(c); this.onChange(c);
+    }
+    return obj;
+  },
+  /* 일부 필드만 바꾸기 (여러 사람이 동시에 고쳐도 서로 덮어쓰지 않게) */
+  patch(c, id, fields) {
+    fields = clone({ ...fields, updatedAt: Date.now() });
+    if (this.mode === 'online') {
+      const { F } = this.fb;
+      F.updateDoc(this.teamDoc(c, id), fields).catch(e => toast('저장 실패: ' + (e.code === 'permission-denied' ? '편집 권한이 없어요' : e.code)));
+    } else {
+      const o = this.get(c, id); if (!o) return;
+      Object.assign(o, fields); this.saveLocal(c); this.onChange(c);
+    }
+  },
+  remove(c, id) {
+    if (this.mode === 'online') {
+      const { F } = this.fb;
+      F.deleteDoc(this.teamDoc(c, id)).catch(e => toast('삭제 실패: ' + e.code));
+    } else {
+      this.data[c] = this.data[c].filter(x => x.id !== id); this.saveLocal(c); this.onChange(c);
+    }
+  },
+  get(c, id) { return this.data[c].find(x => x.id === id); }
+};
+function parseConfig(txt) {
+  txt = String(txt).trim();
+  const m = txt.match(/\{[\s\S]*\}/); if (!m) throw new Error('config');
+  let body = m[0];
+  try { return JSON.parse(body); } catch {}
+  // JS 객체 형태(따옴표 없는 키) 허용
+  body = body.replace(/([{,]\s*)([A-Za-z_$][\w$]*)\s*:/g, '$1"$2":').replace(/'/g, '"').replace(/,\s*}/g, '}');
+  return JSON.parse(body);
+}
+
+/* ===================== 음악 유틸 ===================== */
+const PC = { C:0,'B#':0,'C#':1,Db:1,D:2,'D#':3,Eb:3,E:4,Fb:4,F:5,'E#':5,'F#':6,Gb:6,G:7,'G#':8,Ab:8,A:9,'A#':10,Bb:10,B:11,Cb:11 };
+const KEYS_MAJ = ['C','Db','D','Eb','E','F','F#','Gb','G','Ab','A','Bb','B'];
+const KEYS_MIN = ['Am','Bbm','Bm','Cm','C#m','Dm','D#m','Ebm','Em','Fm','F#m','Gm','G#m'];
+function parseKey(k) {
+  const m = String(k || '').trim().match(/^([A-Ga-g])([#b♯♭]?)\s*(m(?!aj)|min)?/);
+  if (!m) return null;
+  const acc = m[2] === '♯' ? '#' : m[2] === '♭' ? 'b' : m[2];
+  const root = m[1].toUpperCase() + acc;
+  return PC[root] === undefined ? null : { root, minor: !!m[3], pc: PC[root] };
+}
+function normKey(k) { const p = parseKey(k); return p ? p.root + (p.minor ? 'm' : '') : ''; }
+function keyFromAbc(abc) { const m = String(abc || '').match(/^K:\s*([^\s%\]]+)/m); return m ? normKey(m[1]) : ''; }
+function tempoFromAbc(abc) { const m = String(abc || '').match(/^Q:[^\n]*?=\s*(\d+)/m) || String(abc || '').match(/^Q:\s*(\d+)/m); return m ? +m[1] : ''; }
+function semitones(from, to) {
+  const a = parseKey(from), b = parseKey(to); if (!a || !b) return 0;
+  let d = ((b.pc - a.pc) % 12 + 12) % 12; if (d > 6) d -= 12; return d;
+}
+function withTempo(abc, bpm) {
+  if (!bpm) return abc;
+  const q = `Q:1/4=${bpm}`;
+  if (/^Q:.*$/m.test(abc)) return abc.replace(/^Q:.*$/m, q);
+  return abc.replace(/^K:/m, q + '\nK:');
+}
+function forDisplay(abc, bpm) {
+  // 제목·작곡자 줄은 앱 헤더로 표시하므로 악보에서 제거
+  let s = String(abc || '').replace(/^[TC]:.*(\r?\n|$)/gm, '');
+  if (!/^X:/m.test(s)) s = 'X:1\n' + s;
+  let verses = 1, run = 0;
+  s.split('\n').forEach(l => { if (/^w:/.test(l)) { run++; verses = Math.max(verses, run); } else run = 0; });
+  s = s.replace(/^(X:.*)$/m, '$1\n%%staffsep ' + (80 + 19 * (verses - 1)));
+  return withTempo(s, bpm);
+}
+function shiftKey(k, d) {
+  const p = parseKey(k); if (!p) return k || '';
+  const pc = ((p.pc + d) % 12 + 12) % 12;
+  return (p.minor ? KEYS_MIN : KEYS_MAJ).find(x => parseKey(x).pc === pc) || k;
+}
+function keyOptions(sel, withBlank) {
+  const o = (k) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${k}</option>`;
+  return (withBlank ? `<option value="">-</option>` : '') +
+    `<optgroup label="장조">${KEYS_MAJ.map(o).join('')}</optgroup><optgroup label="단조">${KEYS_MIN.map(o).join('')}</optgroup>`;
+}
+
+/* ---------- 송폼 구간 ---------- */
+const SEC_DEF = [
+  ['I', '전주 Intro', '#64748b'], ['V', '벌스 Verse', '#2563eb'], ['PC', '프리코러스', '#d97706'],
+  ['C', '코러스 Chorus', '#e11d48'], ['B', '브릿지 Bridge', '#7c3aed'], ['Int', '간주', '#059669'],
+  ['T', '태그 Tag', '#0891b2'], ['O', '후주 Outro', '#475569']
+];
+const SEC_PICK = ['I', 'V', 'PC', 'C', 'B', 'T', 'O'];
+const SEC_NAMES = { I: '전주', V: '벌스', PC: '프리코러스', C: '코러스', B: '브릿지', T: '태그', O: '후주' };
+const QUICK_LABELS = ['I', 'V1', 'V2', 'V3', 'PC', 'C', 'C2', 'B', 'Int', 'T', 'O'];
+function secType(label) {
+  const l = String(label || '').trim();
+  if (/^pc|^pre|^프리/i.test(l)) return 'PC';
+  if (/^int|^간주/i.test(l)) return 'Int';
+  if (/^tag|^태그/i.test(l)) return 'T';
+  if (/^전주|^intro/i.test(l)) return 'I';
+  if (/^후주|^outro|^엔딩|^end/i.test(l)) return 'O';
+  if (/^후렴|^cho/i.test(l)) return 'C';
+  if (/^브릿지|^bri/i.test(l)) return 'B';
+  if (/^절|^벌스|^ver/i.test(l)) return 'V';
+  return (l[0] || '').toUpperCase();
+}
+function secColor(label) { const d = SEC_DEF.find(x => x[0] === secType(label)); return d ? d[2] : '#0f766e'; }
+function parseForm(s) { return String(s || '').split(/[\s,\-–→>]+/).map(x => x.trim()).filter(Boolean); }
+function chipsHtml(labels, cls = '', attrs = () => '') {
+  const ghost = /\bghost\b/.test(cls);
+  return labels.map((l, i) => `<button type="button" class="chip ${cls}" style="${ghost ? `color:${secColor(l)};border-color:${secColor(l)}` : `background:${secColor(l)}`}" ${String(attrs(l, i)).replace(/\sstyle="[^"]*"/, '')}>${esc(l)}</button>`).join('');
+}
+/* 유튜브 링크 → { id, start, url } */
+function ytInfo(url) {
+  const u = String(url || '').trim(); if (!u) return null;
+  const m = u.match(/(?:youtu\.be\/|youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/|v\/))([\w-]{11})/);
+  if (!m) return null;
+  const t = (u.match(/[?&#](?:t|start)=(\d+h)?(\d+m)?(\d+)s?/) || []);
+  const start = t.length ? (parseInt(t[1]) || 0) * 3600 + (parseInt(t[2]) || 0) * 60 + (parseInt(t[3]) || 0) : 0;
+  return { id: m[1], start, url: `https://www.youtube.com/watch?v=${m[1]}${start ? '&t=' + start + 's' : ''}` };
+}
+function ytEmbed(info) {
+  return `<div class="ytwrap"><iframe src="https://www.youtube-nocookie.com/embed/${info.id}?playsinline=1&rel=0${info.start ? '&start=' + info.start : ''}" title="YouTube" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
+    <a class="ytopen" href="${info.url}" target="_blank" rel="noopener">유튜브 앱/사이트에서 열기 ↗</a>`;
+}
+function ytThumb(info) {
+  return `<button type="button" class="ytthumb" data-ytplay="${info.id}"><img src="https://i.ytimg.com/vi/${info.id}/hqdefault.jpg" alt="" loading="lazy"><span>▶</span></button>
+    <a class="ytopen" href="${info.url}" target="_blank" rel="noopener">유튜브에서 열기 ↗</a>`;
+}
+function isGroup(sec, sections) {
+  if (!sec || sec.pending) return false;
+  if (!/\d$/.test(sec.label)) return true;
+  const t = secType(sec.label);
+  return (sections || []).filter(x => secType(x.label) === t).length === 1;
+}
+const baseLabel = l => String(l).replace(/\d+$/, '') || l;
+function maxVerses(abc) {
+  let v = 1, run = 0;
+  String(abc || '').split('\n').forEach(l => { if (/^w:/.test(l)) { run++; v = Math.max(v, run); } else run = 0; });
+  return v;
+}
+/* 콘티에서 송폼 입력용 칩: 곡에 지정된 구간 + 절 번호(V1~Vn) + 자주 쓰는 구간 */
+function formLabels(song) {
+  const out = [], push = l => { if (!out.includes(l)) out.push(l); };
+  const verses = maxVerses(song?.abc);
+  (song?.sections || []).slice().sort((a, b) => a.start - b.start).forEach(x => {
+    if (isGroup(x, song.sections) && secType(x.label) === 'V' && verses > 1) for (let n = 1; n <= verses; n++) push(baseLabel(x.label) + n);
+    else push(x.label);
+  });
+  ['I', 'V1', 'V2', 'PC', 'C', 'B', 'T', 'O'].forEach(push);
+  const order = ['I', 'V', 'PC', 'C', 'B', 'Int', 'T', 'O'];
+  return out.sort((a, b) => (order.indexOf(secType(a)) - order.indexOf(secType(b))) || a.localeCompare(b, 'ko', { numeric: true }));
+}
+function defaultForm(song) {
+  const seen = []; (song?.sections || []).slice().sort((a, b) => a.start - b.start).forEach(s => { if (!seen.includes(s.label)) seen.push(s.label); });
+  return seen.join(' ');
+}
+
+/* ===================== 악보 확대/축소 ===================== */
+const ZMIN = 0.5, ZMAX = 2.5;
+function getZoom() { const z = +Settings.get().zoom; return z >= ZMIN && z <= ZMAX ? z : 1; }
+let rerenderScores = null; // 현재 화면의 악보 다시 그리기 함수
+function setZoom(z) {
+  z = Math.round(Math.max(ZMIN, Math.min(ZMAX, z)) * 20) / 20;
+  Settings.set({ zoom: z });
+  const v = $('#zoomVal'); if (v) v.textContent = Math.round(z * 100) + '%';
+  if (rerenderScores) rerenderScores();
+}
+function mountZoomBar() {
+  $('#zoomBar')?.remove();
+  const bar = document.createElement('div'); bar.className = 'zoombar'; bar.id = 'zoomBar';
+  bar.innerHTML = `<button aria-label="축소" data-z="-">−</button><button class="zv" id="zoomVal" title="100%로">${Math.round(getZoom() * 100)}%</button><button aria-label="확대" data-z="+">＋</button>`;
+  document.body.appendChild(bar);
+  bar.querySelector('[data-z="-"]').onclick = () => setZoom(getZoom() - 0.15);
+  bar.querySelector('[data-z="+"]').onclick = () => setZoom(getZoom() + 0.15);
+  bar.querySelector('#zoomVal').onclick = () => setZoom(1);
+}
+// 두 손가락 핀치 / Ctrl+휠 확대
+function enablePinch(el) {
+  if (el._pinch) return; el._pinch = true;
+  let d0 = 0, z0 = 1, ratio = 1;
+  const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  const svgs = () => el.querySelectorAll('svg');
+  el.addEventListener('touchstart', e => {
+    if (e.touches.length === 2) { d0 = dist(e.touches); z0 = getZoom(); ratio = 1; el.classList.add('pinching'); }
+  }, { passive: true });
+  el.addEventListener('touchmove', e => {
+    if (e.touches.length !== 2 || !d0) return;
+    e.preventDefault();
+    ratio = Math.max(ZMIN / z0, Math.min(ZMAX / z0, dist(e.touches) / d0));
+    svgs().forEach(s => s.style.transform = `scale(${ratio})`);
+  }, { passive: false });
+  const end = () => {
+    if (!d0) return; d0 = 0; el.classList.remove('pinching');
+    svgs().forEach(s => s.style.transform = '');
+    if (Math.abs(ratio - 1) > 0.04) setZoom(z0 * ratio);
+  };
+  el.addEventListener('touchend', end); el.addEventListener('touchcancel', end);
+  el.addEventListener('wheel', e => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    clearTimeout(el._wt); el._wz = (el._wz || getZoom()) * (e.deltaY < 0 ? 1.08 : 0.93);
+    el._wz = Math.max(ZMIN, Math.min(ZMAX, el._wz));
+    const v = $('#zoomVal'); if (v) v.textContent = Math.round(el._wz * 100) + '%';
+    el._wt = setTimeout(() => { setZoom(el._wz); el._wz = 0; }, 180);
+  }, { passive: false });
+}
+
+/* ===================== 악보 렌더 + 구간 하이라이트 ===================== */
+function renderScore(el, abc, o = {}) {
+  const per = Number(Settings.get().perLine ?? 4);
+  const z = getZoom();
+  const w = o.export ? 760 : Math.round(Math.max(180, Math.min(1400, ((el.clientWidth || 360) - 24) / z)));
+  const perLine = o.export ? per : Math.max(1, Math.min(8, Math.round(per * w / 760)));
+  const params = {
+    add_classes: true,
+    visualTranspose: o.transpose || 0,
+    paddingtop: 26, paddingbottom: 12, paddingleft: 12, paddingright: 12,
+    staffwidth: w,
+    oneSvgPerLine: !!o.export,
+    clickListener: o.onClick,
+    selectionColor: '#e11d48'
+  };
+  if (per > 0) params.wrap = { minSpacing: 1.6, maxSpacing: 2.8, preferredMeasuresPerLine: perLine };
+  if (!o.export) { params.responsive = 'resize'; enablePinch(el); }
+  let tune = null;
+  try { tune = ABCJS.renderAbc(el, abc, params)[0]; }
+  catch (e) { console.error(e); el.innerHTML = '<div class="empty">악보를 그릴 수 없습니다. ABC 코드를 확인하세요.</div>'; }
+  drawSections(el, o.sections || [], o.pending, o);
+  return tune;
+}
+
+function measureGeometry(svg) {
+  const meas = {}, lines = {}, lyrics = [];
+  svg.querySelectorAll('[class*="abcjs-l"]').forEach(n => {
+    const cls = n.getAttribute('class') || '';
+    const lm = cls.match(/\babcjs-l(\d+)\b/); if (!lm) return;
+    if (/abcjs-staff-wrapper/.test(cls)) return;
+    let bb; try { bb = n.getBBox(); } catch { return; }
+    if (!bb || (bb.width === 0 && bb.height === 0)) return;
+    const L = +lm[1];
+    const ln = lines[L] || (lines[L] = { y1: Infinity, y2: -Infinity, sx1: Infinity, sx2: -Infinity, sy1: Infinity, sy2: -Infinity });
+    ln.y1 = Math.min(ln.y1, bb.y); ln.y2 = Math.max(ln.y2, bb.y + bb.height);
+    if (/\babcjs-staff\b/.test(cls)) {
+      ln.sx1 = Math.min(ln.sx1, bb.x); ln.sx2 = Math.max(ln.sx2, bb.x + bb.width);
+      ln.sy1 = Math.min(ln.sy1, bb.y); ln.sy2 = Math.max(ln.sy2, bb.y + bb.height);
+    }
+    const mm = cls.match(/\babcjs-mm(\d+)\b/);
+    if (!mm || /abcjs-staff/.test(cls)) return;
+    const k = +mm[1];
+    if (/\babcjs-lyric\b/.test(cls)) {
+      const spans = [...n.querySelectorAll('tspan')];
+      const rows = spans.length ? spans : [n];
+      lyrics.push({ el: n, L, m: k, x: bb.x, y: parseFloat(n.getAttribute('y')) || bb.y + bb.height * .8,
+        fs: parseFloat(n.getAttribute('font-size')) || 16, spans: rows,
+        n: rows.reduce((c, t, i) => (t.textContent || '').trim() ? i + 1 : c, 0) });
+    }
+    const g = meas[k] || (meas[k] = { x1: Infinity, x2: -Infinity, line: L });
+    g.x1 = Math.min(g.x1, bb.x); g.x2 = Math.max(g.x2, bb.x + bb.width);
+  });
+  // 마디 사이를 빈틈없이 잇기
+  const byLine = {};
+  Object.entries(meas).forEach(([k, g]) => (byLine[g.line] = byLine[g.line] || []).push([+k, g]));
+  Object.entries(byLine).forEach(([L, arr]) => {
+    arr.sort((a, b) => a[0] - b[0]);
+    lines[L].firstM = arr[0][0];
+    arr.forEach(([k, g], i) => {
+      const nx = arr[i + 1];
+      if (nx) g.x2 = Math.max(g.x2, nx[1].x1 - 2);
+      else if (isFinite(lines[L].sx2)) g.x2 = Math.max(g.x2, lines[L].sx2);
+      if (i === 0) g.x1 -= 3;
+    });
+  });
+  Object.keys(lines).forEach(L => { lines[L].rows = Math.max(0, ...lyrics.filter(l => l.L == L).map(l => l.n)); });
+  return { meas, lines, lyrics };
+}
+
+/* 송폼 문자열 → 타입별로 부르는 절 번호 ({V:Set(1,3), C:'all'}) */
+function sungFromForm(form) {
+  const out = {};
+  parseForm(form).forEach(l => {
+    const t = secType(l), n = (l.match(/(\d+)$/) || [])[1];
+    if (out[t] === 'all') return;
+    if (!n) out[t] = 'all'; else (out[t] = out[t] || new Set()).add(+n);
+  });
+  return out;
+}
+/* '숨기기' 모드: 부르지 않는 절의 w: 줄을 ABC에서 제거 */
+function hideVerses(abc, song, sung) {
+  const plain = [...new Set((song.sections || []).filter(x => isGroup(x, song.sections)).map(x => secType(x.label)))];
+  const keep = new Set();
+  for (const t of plain) { if (sung[t] && sung[t] !== 'all') sung[t].forEach(n => keep.add(n)); }
+  if (!keep.size) return { abc, kept: null };
+  const src = abc.split('\n'), out = [];
+  for (let i = 0; i < src.length;) {
+    if (/^w:/.test(src[i])) {
+      const blk = []; while (i < src.length && /^w:/.test(src[i])) blk.push(src[i++]);
+      if (blk.length > 1) blk.forEach((l, j) => { if (keep.has(j + 1)) out.push(l); }); else out.push(...blk);
+    } else out.push(src[i++]);
+  }
+  return { abc: out.join('\n'), kept: [...keep].sort((a, b) => a - b) };
+}
+
+/* 구간 표시
+   style: 'highlight'(배경) | 'A'(상단 라인) | 'B'(리허설 마크) | 'C'(왼쪽 태그) | 'D'(시작 마디선)
+   o.sung: 흐리게 처리할 절 정보, o.kept: 숨기기 후 남은 절 번호, o.verseNums: 절 번호 표시 */
+function drawSections(root, sections, pending, o = {}) {
+  const style = o.style || 'highlight';
+  const NS = 'http://www.w3.org/2000/svg';
+  const mk = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); e.setAttribute('pointer-events', 'none'); e.classList.add('sec-hl'); return e; };
+  const items = sections.map(s => ({ ...s }));
+  if (pending != null) { const p = typeof pending === 'object' ? pending : { start: pending, end: pending }; items.push({ label: '선택', start: p.start, end: p.end, pending: true }); }
+  const verseNo = r => o.kept ? (o.kept[r] ?? r + 1) : r + 1;
+  root.querySelectorAll('svg').forEach(svg => {
+    svg.querySelectorAll('.sec-hl').forEach(n => n.remove());
+    const { meas, lines, lyrics } = measureGeometry(svg);
+    const under = svg.firstChild;
+    let minY = Infinity;
+    const secRows = sec => Math.max(0, ...lyrics.filter(l => secOf(l.m) === sec).map(l => l.n));
+    const secOf = m => items.find(s => !s.pending && m >= Math.min(s.start, s.end) && m <= Math.max(s.start, s.end));
+
+    // 절 번호 + 안 부르는 절 흐리게 (가사 한 글자 = text, 절마다 tspan)
+    Object.entries(lines).forEach(([L, ln]) => {
+      if (!(ln.rows >= 2) || o.verseNums === false) return;
+      for (let r = 0; r < ln.rows; r++) {
+        const cand = lyrics.filter(l => l.L == L && (l.spans[r]?.textContent || '').trim());
+        if (!cand.length) continue;
+        const first = cand.reduce((a, b) => a.x < b.x ? a : b);
+        const t = mk('text', { x: first.x - 3, y: first.y + r * first.fs * 1.2, 'text-anchor': 'end', fill: '#64748b', stroke: 'none', style: 'font:700 11px Helvetica,Arial,sans-serif' });
+        t.textContent = verseNo(r) + '.'; svg.appendChild(t);
+      }
+    });
+    if (o.sung) lyrics.forEach(l => {
+      const s = secOf(l.m); if (!s || !isGroup(s, sections)) return;
+      const set = o.sung[secType(s.label)]; if (!set || set === 'all') return;
+      if (secRows(s) < 2) return;
+      l.spans.forEach((sp, r) => { if (!set.has(verseNo(r))) sp.setAttribute('fill-opacity', '0.22'); });
+    });
+
+    const pill = (x, y, text, color) => {
+      const tw = [...text].reduce((w, ch) => w + (ch.charCodeAt(0) > 255 ? 12 : ch === ' ' ? 4 : 7.5), 0) + 14;
+      svg.appendChild(mk('rect', { x, y, width: tw, height: 16, rx: 8, fill: color }));
+      const t = mk('text', { x: x + tw / 2, y: y + 12, 'text-anchor': 'middle', fill: '#fff', stroke: 'none', style: 'font:700 11px Helvetica,Arial,sans-serif' });
+      t.textContent = text; svg.appendChild(t); minY = Math.min(minY, y - 2);
+    };
+    const labelOf = s => {
+      if (s.pending || !isGroup(s, sections)) return s.label;
+      const n = secRows(s);
+      if (n < 2) return s.label;
+      return baseLabel(s.label) + ' ' + (o.kept ? o.kept.slice(0, n).join('·') : '1–' + n);
+    };
+
+    for (const s of items) {
+      const a = Math.min(s.start, s.end), b = Math.max(s.start, s.end);
+      const color = s.pending ? '#f59e0b' : secColor(s.label);
+      const label = labelOf(s);
+      let lastLine = null;
+      for (let m = a; m <= b; m++) {
+        const g = meas[m]; if (!g) continue;
+        const L = lines[g.line]; if (!L || !isFinite(L.y1)) continue;
+        const newLine = g.line !== lastLine; lastLine = g.line;
+        const sy1 = isFinite(L.sy1) ? L.sy1 : L.y1, sy2 = isFinite(L.sy2) ? L.sy2 : L.y2;
+        const top = L.y1 - 6;
+        if (style === 'highlight' || s.pending) {
+          const y1 = L.y1 - 4, h = L.y2 - L.y1 + 8;
+          svg.insertBefore(mk('rect', { x: g.x1, y: y1, width: Math.max(4, g.x2 - g.x1), height: h, fill: color, 'fill-opacity': s.pending ? .25 : .13 }), under);
+          svg.insertBefore(mk('rect', { x: g.x1, y: y1, width: Math.max(4, g.x2 - g.x1), height: 3, fill: color }), under);
+          if (newLine) pill(g.x1, y1 - 16, label, color);
+        } else if (style === 'A') {
+          svg.appendChild(mk('rect', { x: g.x1 + 1, y: top, width: Math.max(4, g.x2 - g.x1 - 2), height: 2.5, fill: color }));
+          if (newLine) pill(g.x1 + 1, top - 18, m === a ? label : label.split(' ')[0], color);
+        } else if (style === 'B') {
+          if (m !== a) continue;
+          const tw = [...label].reduce((w, ch) => w + (ch.charCodeAt(0) > 255 ? 13 : ch === ' ' ? 4 : 8.5), 0) + 12;
+          svg.appendChild(mk('rect', { x: g.x1 - 2, y: top - 20, width: tw, height: 19, fill: '#fff', stroke: '#0f172a', 'stroke-width': 1.3 }));
+          const t = mk('text', { x: g.x1 - 2 + tw / 2, y: top - 5.5, 'text-anchor': 'middle', fill: color, stroke: 'none', style: 'font:800 13px Helvetica,Arial,sans-serif' });
+          t.textContent = label; svg.appendChild(t); minY = Math.min(minY, top - 22);
+        } else if (style === 'C') {
+          if (!newLine) continue;
+          const atLineStart = L.firstM === m;
+          const bx = atLineStart ? 1 : g.x1 - 2;
+          svg.appendChild(mk('rect', { x: bx, y: sy1 - 4, width: atLineStart ? 4 : 3, height: (L.y2 - sy1) + 6, fill: color }));
+          if (m === a || atLineStart) pill(atLineStart ? 1 : g.x1, sy1 - 24 - (sy1 - L.y1 > 0 ? (sy1 - L.y1) : 0), m === a ? label : label.split(' ')[0], color);
+        } else if (style === 'D') {
+          if (m !== a) continue;
+          svg.appendChild(mk('rect', { x: g.x1 - 1, y: sy1, width: 1.6, height: sy2 - sy1, fill: color }));
+          svg.appendChild(mk('rect', { x: g.x1 + 2.5, y: sy1, width: 3.5, height: sy2 - sy1, fill: color }));
+          pill(g.x1, top - 18, label, color);
+        }
+      }
+    }
+    // 라벨이 잘리지 않도록 viewBox를 위로 확장
+    const vb = (svg.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number);
+    if (vb.length === 4 && minY < vb[1]) {
+      const d = vb[1] - minY; vb[1] -= d; vb[3] += d;
+      svg.setAttribute('viewBox', vb.join(' '));
+      const h = parseFloat(svg.getAttribute('height')); if (h) svg.setAttribute('height', h + d);
+    }
+  });
+}
+
+/* ---------- 음표 편집 (ABC 문자열 직접 수정) ---------- */
+const NOTE_RE = /^((?:"[^"]*"|![^!]*!|[.~]|\s)*)([_^=]*)([A-Ga-gz])([,']*)(\d*\/*\d*)([\s\S]*)$/;
+const LETTERS = 'CDEFGAB';
+function gcd(a, b) { return b ? gcd(b, a % b) : a; }
+function parseLen(s) {
+  const m = String(s).match(/^(\d*)(\/*)(\d*)$/); if (!m) return [1, 1];
+  const num = m[1] ? +m[1] : 1;
+  const den = m[2] ? (m[3] ? +m[3] : 2 ** m[2].length) : 1;
+  return [num, den];
+}
+function fmtLen([n, d]) { const g = gcd(n, d); n /= g; d /= g; if (d === 1) return n === 1 ? '' : String(n); return (n === 1 ? '' : n) + '/' + d; }
+function stepPitch(letter, oct, dir) {
+  let i = LETTERS.indexOf(letter.toUpperCase());
+  let o = (letter === letter.toLowerCase() ? 1 : 0) + (oct.match(/'/g) || []).length - (oct.match(/,/g) || []).length;
+  i += dir; if (i > 6) { i = 0; o++; } if (i < 0) { i = 6; o--; }
+  const L = LETTERS[i];
+  return o >= 1 ? [L.toLowerCase(), "'".repeat(o - 1)] : [L, ','.repeat(-o)];
+}
+function editNote(token, op) {
+  const m = token.match(NOTE_RE); if (!m) return null;
+  let [, pre, acc, letter, oct, len, rest] = m;
+  const isRest = letter === 'z';
+  switch (op) {
+    case 'up': case 'down': if (isRest) return null; [letter, oct] = stepPitch(letter, oct, op === 'up' ? 1 : -1); acc = ''; break;
+    case 'sharp': if (isRest) return null; acc = acc === '^' ? '' : '^'; break;
+    case 'flat': if (isRest) return null; acc = acc === '_' ? '' : '_'; break;
+    case 'natural': if (isRest) return null; acc = acc === '=' ? '' : '='; break;
+    case 'longer': { const [n, d] = parseLen(len); len = fmtLen([n * 2, d]); break; }
+    case 'shorter': { const [n, d] = parseLen(len); len = fmtLen([n, d * 2]); break; }
+    case 'dot': { const [n, d] = parseLen(len); len = fmtLen([n * 3, d * 2]); break; }
+    case 'rest': letter = 'z'; acc = ''; oct = ''; break;
+    case 'delete': return '';
+    default: return null;
+  }
+  return pre + acc + letter + oct + len + rest;
+}
+
+/* ===================== AI 악보 인식 ===================== */
+const OMR_PROMPT = `You are an expert music engraver. Transcribe the attached sheet music (a Korean worship song lead sheet; there may be several pages in order) into ABC notation v2.1 that abcjs can render.
+Rules:
+- Header: X:1, T:<title>, C:<composer if shown>, M:<meter>, L:1/8, Q:1/4=<tempo if shown, otherwise omit>, K:<key from the key signature, add m for minor only if clearly minor>.
+- Single melody voice only. Transcribe pitches and rhythms exactly; every bar must have the correct total duration (use pickup bars as written).
+- Chord symbols in double quotes right before the note they sit on, e.g. "G" "D/F#" "Em7" "Csus4".
+- LYRICS ARE REQUIRED whenever the sheet shows lyrics. Put the w: lines IMMEDIATELY after the music line they belong to (never collect lyrics at the end, never use W:).
+  One Korean syllable per note, syllables separated by spaces, even when the printed lyrics are written without spaces (e.g. "험한이세상을" -> "험 한 이 세 상 을"). Use * for a note with no syllable, _ to extend a held note, and - inside a word only for non-Korean words. Several verses = several w: lines in verse order. Lines with no lyrics (intro) get no w: line.
+- Do not leave blank lines inside the tune.
+- Keep bar lines |, repeats |: :|, endings [1 [2, final |]. Start a new ABC line where the original system breaks.
+- Ignore section letters, rehearsal marks, copyright text.
+Output ONLY the ABC code. No explanations, no markdown fences.`;
+
+/* PDF → 페이지별 JPEG (pdf.js는 PDF를 올릴 때만 불러옴) */
+const PDFJS_VER = '3.11.174';
+const PDFJS_BASE = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VER}/`;
+function loadPdfJs() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  return loadPdfJs._p || (loadPdfJs._p = new Promise((res, rej) => {
+    const sc = document.createElement('script');
+    sc.src = `${PDFJS_BASE}build/pdf.min.js`;
+    sc.onload = async () => {
+      const L = window.pdfjsLib, url = `${PDFJS_BASE}build/pdf.worker.min.js`;
+      // 다른 주소의 worker 파일은 브라우저가 막는 경우가 있어 같은 출처(blob)로 만들어 씀
+      try { const js = await (await fetch(url)).text(); L.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([js], { type: 'text/javascript' })); }
+      catch { L.GlobalWorkerOptions.workerSrc = url; }
+      res(L);
+    };
+    sc.onerror = () => { loadPdfJs._p = null; rej(new Error('PDF 도구를 불러오지 못했습니다. 인터넷 연결을 확인하세요.')); };
+    document.head.appendChild(sc);
+  }));
+}
+const MAX_PAGES = 10;
+async function pdfToPages(file, maxSide = 2400) {
+  const L = await loadPdfJs();
+  const pdf = await L.getDocument({
+    data: new Uint8Array(await file.arrayBuffer()),
+    cMapUrl: PDFJS_BASE + 'cmaps/', cMapPacked: true,          // 한글 등 CJK 글꼴 정보
+    standardFontDataUrl: PDFJS_BASE + 'standard_fonts/',
+    useSystemFonts: true, verbosity: 0
+  }).promise;
+  const out = [];
+  for (let n = 1; n <= Math.min(pdf.numPages, MAX_PAGES); n++) {
+    const page = await pdf.getPage(n);
+    const v1 = page.getViewport({ scale: 1 });
+    const vp = page.getViewport({ scale: maxSide / Math.max(v1.width, v1.height) });
+    const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+    const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    const url = c.toDataURL('image/jpeg', 0.9);
+    // 글자 정보가 들어 있는 PDF면 가사 텍스트를 같이 뽑아 AI에게 참고로 줌
+    let text = '';
+    try {
+      const tc = await page.getTextContent(); let lastY = null;
+      tc.items.forEach(it => { const y = Math.round(it.transform[5]); text += (lastY !== null && Math.abs(y - lastY) > 3 ? '\n' : (text && !it.str.startsWith(' ') ? ' ' : '')) + it.str; lastY = y; });
+    } catch {}
+    out.push({ b64: url.split(',')[1], thumb: url, name: `${file.name} p.${n}`, text: text.trim().slice(0, 4000) });
+  }
+  if (pdf.numPages > MAX_PAGES) toast(`PDF는 앞 ${MAX_PAGES}페이지까지만 인식합니다`);
+  return out;
+}
+/* 선택한 파일들(이미지·PDF)을 인식용 페이지 목록으로 */
+async function filesToPages(files) {
+  const pages = [];
+  for (const f of files) {
+    if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) pages.push(...await pdfToPages(f));
+    else { const b64 = await fileToJpeg(f); pages.push({ b64, thumb: 'data:image/jpeg;base64,' + b64, name: f.name }); }
+  }
+  return pages;
+}
+async function fileToJpeg(file, maxSide = 2000) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const s = Math.min(1, maxSide / Math.max(img.width, img.height));
+    const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+    const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.9).split(',')[1];
+  } finally { URL.revokeObjectURL(url); }
+}
+function cleanAbc(txt) {
+  let t = String(txt || '').replace(/```[a-z]*\n?/gi, '').replace(/```/g, '').trim();
+  const i = t.search(/^X:/m); if (i > 0) t = t.slice(i);
+  if (!/^X:/m.test(t)) t = 'X:1\n' + t;
+  t = t.replace(/\r/g, '').replace(/\n[ \t]*\n+/g, '\n'); // 빈 줄은 곡을 끊어버리므로 제거
+  return t.trim() + '\n';
+}
+const isMusicLine = l => l.trim() && !/^\s*%/.test(l) && !/^[A-Za-z+]:/.test(l);
+const hasLyrics = abc => /^w:\s*\S/m.test(abc);
+
+async function callAI(imgs, prompt, maxTokens = 16000) {
+  const s = Settings.get();
+  const provider = s.aiProvider || 'anthropic';
+  const key = (s.aiKey || '').trim();
+  if (!key) throw new Error('설정에서 AI API 키를 먼저 입력하세요.');
+  if (provider === 'gemini') {
+    const model = s.aiModel || 'gemini-2.5-flash';
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({ contents: [{ parts: [...imgs.map(d => ({ inline_data: { mime_type: 'image/jpeg', data: d } })), { text: prompt }] }],
+        generationConfig: { temperature: 0.1, maxOutputTokens: maxTokens } })
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error?.message || ('HTTP ' + r.status));
+    return j.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+  }
+  const model = s.aiModel || 'claude-sonnet-5-5';
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+    body: JSON.stringify({ model, max_tokens: maxTokens, messages: [{ role: 'user', content: [
+      ...imgs.map(d => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: d } })),
+      { type: 'text', text: prompt }] }] })
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error?.message || ('HTTP ' + r.status));
+  return (j.content || []).map(c => c.text || '').join('');
+}
+
+function pdfTextHint(pages) {
+  const t = pages.map(p => p.text).filter(Boolean).join('\n---\n');
+  return t ? `\n\nText extracted from the PDF (reliable spelling of title/lyrics/chords; use it to read the lyrics correctly, but follow the image for placement):\n${t}` : '';
+}
+async function recognizeImages(pages, onStep) {
+  const imgs = pages.map(p => p.b64);
+  let abc = cleanAbc(await callAI(imgs, OMR_PROMPT + pdfTextHint(pages)));
+  if (!hasLyrics(abc)) {
+    onStep && onStep('가사가 빠져서 가사만 한 번 더 읽는 중…');
+    try { abc = await addLyrics(pages, abc); } catch (e) { console.warn(e); }
+  }
+  return abc;
+}
+
+/* 이미 있는 악보(음표는 그대로)에 가사(w:)만 채워 넣기 */
+async function addLyrics(pages, abc) {
+  const lines = abc.replace(/\r/g, '').split('\n').filter(l => !/^w:/.test(l)); // 기존 가사 제거
+  let n = 0; const numbered = lines.map(l => isMusicLine(l) ? `[#${++n}] ${l}` : l).join('\n');
+  if (!n) throw new Error('악보 줄이 없습니다');
+  const prompt = `The attached image(s) show a Korean worship song lead sheet. Below is its melody already transcribed in ABC notation; each music line is prefixed with [#n].
+Read the LYRICS printed under the staff and assign them to the notes of each numbered line.
+Rules: one Korean syllable per note, separated by spaces, even if the printed lyrics have no spaces. Use * for a note without a syllable and _ to extend a held note. Several verses = several w: lines (verse 1 first). Skip lines that have no lyrics (e.g. intro).
+Output format ONLY, nothing else:
+#1
+w: ...
+w: ...
+#3
+w: ...
+If the sheet has no lyrics at all, output exactly NO_LYRICS.
+
+${numbered}`;
+  const out = await callAI(pages.map(p => p.b64), prompt + pdfTextHint(pages), 8000);
+  if (/NO_LYRICS/.test(out) && !/w:/.test(out)) throw new Error('이 악보에서 가사를 찾지 못했어요');
+  const byLine = {}; let cur = null;
+  out.replace(/```[a-z]*/gi, '').split('\n').forEach(l => {
+    const h = l.match(/^\s*\[?#(\d+)\]?/); if (h) { cur = +h[1]; return; }
+    const w = l.match(/^\s*w:\s*(.*)$/); if (w && cur) (byLine[cur] = byLine[cur] || []).push('w:' + w[1].trim());
+  });
+  if (!Object.keys(byLine).length) throw new Error('가사를 읽지 못했어요');
+  n = 0; const merged = [];
+  lines.forEach(l => { merged.push(l); if (isMusicLine(l)) { n++; if (byLine[n]) merged.push(...byLine[n]); } });
+  return merged.join('\n').trim() + '\n';
+}
+
+/* ===================== 가사 편집 모델 =====================
+   music line(악보 줄)마다 음표 칸(slot) 목록과 절별 가사 토큰을 관리하고,
+   다시 ABC의 w: 줄로 만들어 줍니다. 쉼표는 칸이 아니고, 붙임줄로 이어진 음표는 자동으로 '_' 처리 */
+const HANGUL = /[\uAC00-\uD7A3\u3131-\u318E]/;
+function tokW(t) {
+  const out = []; let buf = '';
+  const flush = () => { if (buf) { out.push(buf.replace(/~/g, ' ')); buf = ''; } };
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (ch === '\\' && t[i + 1] === '-') { buf += '-'; i++; continue; }
+    if (/\s/.test(ch) || ch === '|') { flush(); continue; }
+    if (ch === '-') { if (buf) { buf += '-'; flush(); } else if (t[i - 1] === '-') out.push('*'); continue; }
+    if (ch === '_' || ch === '*') { flush(); out.push(ch); continue; }
+    buf += ch;
+  }
+  flush(); return out;
+}
+/* 사람이 적은 문장 → 칸 토큰 (한글은 한 글자 = 한 칸, 띄어쓰기 무시) */
+function parseLyricInput(text) {
+  const out = [];
+  String(text || '').split(/\s+/).filter(Boolean).forEach(w => {
+    let buf = '';
+    const flush = () => { if (buf) { buf.split(/(?<=-)/).forEach(x => x && out.push(x)); buf = ''; } };
+    for (const ch of w) {
+      if (HANGUL.test(ch)) { flush(); out.push(ch); }
+      else if (ch === '*' || ch === '_') { flush(); out.push(ch); }
+      else buf += ch;
+    }
+    flush();
+  });
+  return out;
+}
+/* 토큰 → 보기 좋은 문장 (한글끼리는 붙여서) */
+function lyricText(tokens) {
+  let s = '';
+  tokens.forEach((t, i) => {
+    const prev = tokens[i - 1];
+    const glue = prev != null && HANGUL.test(prev) && prev.length === 1 && HANGUL.test(t) && t.length === 1;
+    s += (i && !glue ? ' ' : '') + t;
+  });
+  return s;
+}
+function lyricModel(abc) {
+  const src = String(abc || '').replace(/\r/g, '').split('\n');
+  const starts = []; { let p = 0; for (const l of src) { starts.push(p); p += l.length + 1; } }
+  const lineOf = ch => { let lo = 0, hi = starts.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= ch) lo = mid; else hi = mid - 1; } return lo; };
+  const slotsByLine = {};
+  let tune = null; try { tune = ABCJS.parseOnly(abc)[0]; } catch {}
+  (tune?.lines || []).forEach(L => (L.staff?.[0]?.voices?.[0] || []).forEach(e => {
+    if (e.el_type !== 'note' || e.rest || e.startChar == null) return;
+    const li = lineOf(e.startChar);
+    (slotsByLine[li] = slotsByLine[li] || []).push({ s: e.startChar, e: e.endChar, cont: !!(e.pitches?.length && e.pitches.every(p => p.endTie)) });
+  }));
+  const music = [];
+  src.forEach((l, li) => {
+    if (!isMusicLine(l)) return;
+    const verses = [];
+    for (let j = li + 1; j < src.length && /^w:/.test(src[j]); j++) verses.push(tokW(src[j].slice(2)));
+    const chords = [...l.matchAll(/"([A-G][^"]*)"/g)].map(m => m[1]).slice(0, 4);
+    music.push({ li, slots: slotsByLine[li] || [], verses, chords });
+  });
+  const verseCount = Math.max(0, ...music.map(m => m.verses.filter((v, i, a) => a.slice(i).some(x => x.some(t => t !== '*'))).length));
+  return { src, music, verseCount };
+}
+function serializeLyrics(model, V) {
+  const out = [];
+  const byLi = {}; model.music.forEach(m => byLi[m.li] = m);
+  model.src.forEach((l, li) => {
+    if (/^w:/.test(l)) { let k = li - 1; while (k >= 0 && /^w:/.test(model.src[k])) k--; if (k >= 0 && byLi[k]) return; }
+    out.push(l);
+    const m = byLi[li]; if (!m) return;
+    const rows = [];
+    for (let v = 0; v < V; v++) {
+      const t = (m.verses[v] || []).slice();
+      while (t.length && (t[t.length - 1] === '*' || t[t.length - 1] === '' || t[t.length - 1] == null)) t.pop();
+      rows.push(t);
+    }
+    let last = rows.length - 1; while (last >= 0 && !rows[last].length) last--;
+    for (let v = 0; v <= last; v++) out.push('w:' + rows[v].map(x => x || '*').join(' '));
+  });
+  return out.join('\n');
+}
+/* 입력 토큰을 칸에 배분 (붙임줄 이어진 음표는 '_') */
+function distribute(tokens, slots) {
+  const res = []; let k = 0;
+  slots.forEach(sl => { if (sl.cont) res.push('_'); else res.push(k < tokens.length ? tokens[k++] : '*'); });
+  return { res, need: slots.filter(x => !x.cont).length, given: tokens.length };
+}
+function displayTokens(verse, slots) {
+  const t = slots.map((sl, i) => sl.cont ? null : (verse || [])[i]).filter(x => x != null && x !== '_');
+  while (t.length && (t[t.length - 1] === '*' || !t[t.length - 1])) t.pop();
+  return t;
+}
+
+/* ===================== 화면 ===================== */
+const app = $('#app');
+const state = { view: 'setlists', id: null, q: '' };
+let editor = null; // 현재 편집 중인 초안
+let viewHook = null; // 열려 있는 화면에 실시간 변경을 전달
+let perfWake = null;
+function leavePerf() {
+  document.body.classList.remove('perf');
+  ['#perfBox', '#perfMenu', '#perfX'].forEach(id => $(id)?.remove());
+  try { if (document.fullscreenElement) document.exitFullscreen(); } catch {}
+  try { perfWake && perfWake.release(); } catch {} perfWake = null;
+}
+
+function go(view, id = null, ret = null) {
+  state.view = view; state.id = id; state.ret = ret; editor = null; rerenderScores = null; viewHook = null;
+  leavePerf();
+  document.body.classList.remove('nb-open', 'live-on');
+  $('#liveCtl')?.remove(); $('#liveBar').classList.remove('on');
+  $('nav.tabs').style.display = ['auth', 'join', 'noteam'].includes(view) ? 'none' : '';
+  $('#zoomBar')?.remove();
+  const tab = view.startsWith('song') ? 'songs' : view.startsWith('setlist') ? 'setlists' : view;
+  $$('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  render(); window.scrollTo(0, 0);
+}
+$$('nav.tabs button').forEach(b => b.onclick = () => go(b.dataset.tab));
+
+Store.onChange = (what) => {
+  const online = Store.mode === 'online';
+  $('#syncDot').classList.toggle('on', online && !!Store.team);
+  $('#syncTxt').textContent = !online ? `이 기기만 · ${Store.team}`
+    : Store.team ? `${Store.teamInfo?.name || '팀'} · ${ROLE_NAME[Store.role] || ''}` : (Store.user ? '팀 없음' : '로그인 필요');
+  document.body.classList.toggle('ro', !!Store.team && !canEdit());
+  if (online && Store.team && what === 'me' && !Store.role) { toast('팀에서 나가졌어요'); Store.forgetTeam(Store.team); Store.closeTeam(); afterLogin(); return; }
+  if (what === 'me') toast(`내 역할이 「${ROLE_NAME[Store.role]}」(으)로 바뀌었어요`);
+  if (['setlists', 'songs'].includes(state.view) || (state.view === 'settings' && ['members', 'team', 'me'].includes(what))) render();
+  else if (what === 'setlists' && viewHook) viewHook();
+};
+
+function render() {
+  ({ setlists: viewSetlists, songs: viewSongs, settings: viewSettings, auth: viewAuth, join: viewJoin, noteam: viewNoTeam, loading: viewLoading,
+     'song-edit': viewSongEdit, 'setlist-edit': viewSetlistEdit, 'setlist-view': viewSetlistView })[state.view]();
+}
+
+/* ---------- 콘티 목록 ---------- */
+function viewSetlists() {
+  const list = Store.data.setlists.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.updatedAt || 0) - (a.updatedAt || 0));
+  app.innerHTML = `
+    <div class="list">${list.length ? list.map(s => `
+      <button class="it" data-id="${s.id}">
+        <span class="k">${(s.items || []).length}곡</span>
+        <div class="t">${esc(s.title || '제목 없음')}</div>
+        <div class="s">${esc(s.date || '')}${s.leader ? ' · ' + esc(s.leader) : ''} — ${esc((s.items || []).map(it => Store.get('songs', it.songId)?.title).filter(Boolean).join(', '))}</div>
+      </button>`).join('') : `<div class="empty">아직 콘티가 없습니다.<br>오른쪽 아래 버튼으로 새 콘티를 만드세요.</div>`}
+    </div>
+    <button class="btn acc fab ed" id="newSl">＋ 새 콘티</button>`;
+  $$('.it', app).forEach(b => b.onclick = () => go('setlist-view', b.dataset.id));
+  $('#newSl').onclick = () => go('setlist-edit', null);
+}
+
+/* ---------- 곡 목록 ---------- */
+function viewSongs() {
+  app.innerHTML = `
+    <input type="search" id="q" placeholder="곡 제목·아티스트 검색" value="${esc(state.q)}" style="margin-bottom:10px">
+    <div class="list" id="songList"></div>
+    <button class="btn acc fab ed" id="newSong">＋ 새 곡</button>`;
+  const draw = () => {
+    const q = state.q.trim().toLowerCase();
+    const list = Store.data.songs.filter(s => !q || (s.title + ' ' + (s.artist || '')).toLowerCase().includes(q))
+      .sort((a, b) => (a.title || '').localeCompare(b.title || '', 'ko'));
+    $('#songList').innerHTML = list.length ? list.map(s => `
+      <button class="it" data-id="${s.id}">
+        <span class="k">${esc(s.key || '-')}${s.tempo ? ' · ' + s.tempo : ''}</span>
+        <div class="t">${esc(s.title || '제목 없음')}</div>
+        <div class="s">${esc(s.artist || '')} ${s.abc ? '🎼 악보' : '· 악보 없음'}${ytInfo(s.youtube) ? ' · ▶ 유튜브' : ''} ${(s.sections || []).length ? '· ' + esc(defaultForm(s)) : ''}</div>
+      </button>`).join('') : `<div class="empty">${q ? '검색 결과가 없습니다.' : '곡을 추가해 보세요.'}</div>`;
+    $$('#songList .it').forEach(b => b.onclick = () => go('song-edit', b.dataset.id));
+  };
+  $('#q').oninput = e => { state.q = e.target.value; draw(); };
+  $('#newSong').onclick = () => go('song-edit', null);
+  draw();
+}
+
+/* ---------- 곡 편집 ---------- */
+function viewSongEdit() {
+  if (!editor) {
+    const src = state.id ? Store.get('songs', state.id) : null;
+    editor = { song: src ? clone(src) : { title: '', artist: '', key: '', tempo: '', abc: '', sections: [] },
+               viewKey: '', secMode: null, sel: null, pages: [] };
+  }
+  const s = editor.song;
+  app.innerHTML = `
+    <div class="bar">
+      <button class="btn sm" id="back">${state.ret ? '← 콘티로' : '← 곡 목록'}</button><div class="sp"></div>
+      <button class="btn pri ed" id="save">저장</button>
+    </div>
+    <div class="card">
+      <label>제목<input type="text" id="sTitle" value="${esc(s.title)}" placeholder="예: 주의 은혜라"></label>
+      <label>아티스트 / 출처<input type="text" id="sArtist" value="${esc(s.artist)}"></label>
+      <label>유튜브 링크<input type="url" id="sYt" inputmode="url" value="${esc(s.youtube || '')}" placeholder="https://youtu.be/..."></label>
+      <div id="ytPrev"></div>
+      <div class="row">
+        <label>원키<select id="sKey">${keyOptions(s.key, true)}</select></label>
+        <label>템포 (BPM)<input type="number" id="sTempo" inputmode="numeric" value="${esc(s.tempo)}" placeholder="72"></label>
+      </div>
+    </div>
+
+    <div class="card ed">
+      <h3>① 악보 이미지·PDF → 오선지 악보</h3>
+      <p class="hint">악보 사진, 이미지, PDF를 올리면 AI가 음표·코드·가사를 읽어 오선지 악보로 옮깁니다. 여러 장이면 순서대로 함께 선택하세요. PDF는 페이지마다 고해상도로 변환해서 읽어요.</p>
+      <input type="file" id="sImg" accept="image/*,application/pdf,.pdf" multiple>
+      <div class="thumbs" id="thumbs"></div>
+      <button class="btn acc block" id="omr" style="margin-top:10px">AI로 악보 인식</button>
+      <button class="btn block" id="omrLy" style="margin-top:6px">가사만 다시 인식 (음표는 그대로)</button>
+      <div class="status-msg" id="omrMsg"></div>
+    </div>
+
+    <div class="card">
+      <h3>② 악보 확인 · 키/빠르기 · 음표 수정</h3>
+      <div class="row">
+        <label>보기 키<select id="viewKey">${keyOptions(editor.viewKey || s.key, true)}</select></label>
+        <label>재생 템포<input type="number" id="viewTempo" inputmode="numeric" value="${esc(s.tempo)}"></label>
+      </div>
+      <p class="hint">음표를 <b>탭</b>하면 수정 도구가 나옵니다. 송폼 구간도 여기서 지정해요: 첫 마디 음표 탭 → <b>구간 시작</b>, 마지막 마디 음표 탭 → <b>구간 끝</b> → 종류 선택.</p>
+      <div class="notebar hidden" id="noteBar">
+        <div class="lbl" id="noteLbl">선택한 음표</div>
+        <button class="btn sm" data-op="up">▲ 음 올림</button>
+        <button class="btn sm" data-op="down">▼ 음 내림</button>
+        <button class="btn sm" data-op="sharp">♯</button>
+        <button class="btn sm" data-op="flat">♭</button>
+        <button class="btn sm" data-op="natural">♮</button>
+        <button class="btn sm" data-op="longer">길게 ×2</button>
+        <button class="btn sm" data-op="shorter">짧게 ÷2</button>
+        <button class="btn sm" data-op="dot">점음표</button>
+        <button class="btn sm" data-op="rest">쉼표로</button>
+        <button class="btn sm danger" data-op="delete">삭제</button>
+        <div class="nb-ly">
+          <span class="nb-title">가사</span>
+          <select id="nbVerse" aria-label="절"></select>
+          <input type="text" id="nbLy" placeholder="글자" autocomplete="off" enterkeyhint="next">
+          <button class="btn sm" id="nbPrev" aria-label="이전 음표">◀</button>
+          <button class="btn sm" id="nbNext" aria-label="다음 음표">▶</button>
+        </div>
+        <div class="nb-sec">
+          <span class="nb-title">송폼 구간</span>
+          <button class="btn sm" data-sec="start">⟦ 구간 시작</button>
+          <button class="btn sm" data-sec="end">구간 끝 ⟧</button>
+          <button class="btn sm danger hidden" data-sec="remove" id="secRemove">이 구간 삭제</button>
+          <button class="btn sm hidden" data-sec="cancel" id="secCancel">구간 취소</button>
+          <div class="chips nb-pick hidden" id="secPick">${SEC_PICK.map(t => `<button type="button" class="chip" data-pick="${t}" style="background:${secColor(t)}">${t}<small> ${SEC_NAMES[t]}</small></button>`).join('')}</div>
+          <div class="nb-msg" id="secMsg"></div>
+        </div>
+        <button class="btn sm" data-op="close" style="margin-left:auto">닫기</button>
+      </div>
+      <div class="score" id="score"></div>
+      <div id="audio"></div>
+      <details class="ed" style="margin-top:10px" ${s.abc ? '' : 'open'}>
+        <summary>ABC 코드 직접 편집 (가사·코드 수정)</summary>
+        <textarea class="code" id="sAbc" spellcheck="false" placeholder="X:1&#10;M:4/4&#10;L:1/8&#10;K:G&#10;&quot;G&quot;G2 AB c2 B2|&quot;D&quot;A8|]&#10;w:주 님 의 사 랑">${esc(s.abc)}</textarea>
+      </details>
+    </div>
+    <div class="card ed">
+      <h3>③ 가사 입력</h3>
+      <p class="hint">절을 고르고 줄마다 가사를 적으면 한 글자씩 음표에 나눠 붙어요. 띄어쓰기는 상관없고, 붙임줄로 이어진 음표는 자동으로 건너뛰어요. 빈 음표는 <b>*</b>로 비워 둘 수 있어요. 한 음표만 고칠 땐 악보에서 음표를 탭하세요.</p>
+      <div class="chips" id="lyVerses"></div>
+      <div id="lyLines" style="margin-top:6px"></div>
+    </div>
+    ${state.id ? `<button class="btn danger block ed" id="del">이 곡 삭제</button>` : ''}`;
+
+  const syncMeta = () => { s.title = $('#sTitle').value.trim(); s.artist = $('#sArtist').value.trim(); s.youtube = $('#sYt').value.trim(); s.key = $('#sKey').value; s.tempo = +$('#sTempo').value || ''; };
+  ['#sTitle', '#sArtist'].forEach(id => $(id).oninput = syncMeta);
+  const drawYt = () => {
+    const v = $('#sYt').value.trim(), info = ytInfo(v), box = $('#ytPrev');
+    box.innerHTML = info ? ytThumb(info) : v ? '<p class="hint" style="margin:-4px 0 8px;color:#dc2626">유튜브 링크 형식이 아니에요 (youtu.be/… 또는 youtube.com/watch?v=…)</p>' : '';
+    const b = box.querySelector('[data-ytplay]'); if (b) b.onclick = () => { box.innerHTML = ytEmbed(info); };
+  };
+  $('#sYt').oninput = () => { syncMeta(); drawYt(); };
+  drawYt();
+  $('#sKey').onchange = () => { syncMeta(); if (!editor.viewKey) $('#viewKey').value = s.key; drawScore(); };
+  $('#sTempo').oninput = () => { syncMeta(); $('#viewTempo').value = s.tempo; };
+  $('#viewKey').onchange = e => { editor.viewKey = e.target.value; drawScore(); };
+  $('#viewTempo').onchange = () => drawScore();
+
+  const leave = () => state.ret ? go(state.ret.view, state.ret.id) : go('songs');
+  $('#back').onclick = () => { if (dirty() && !confirm('저장하지 않은 변경이 있습니다. 나갈까요?')) return; leave(); };
+  $('#save').onclick = () => {
+    syncMeta();
+    if (!s.title) { toast('제목을 입력하세요'); $('#sTitle').focus(); return; }
+    const saved = Store.save('songs', s); editor.song.id = saved.id; state.id = saved.id;
+    editor.saved = JSON.stringify(editor.song);
+    toast('저장했습니다');
+  };
+  if ($('#del')) $('#del').onclick = () => {
+    const used = Store.data.setlists.filter(l => (l.items || []).some(i => i.songId === s.id));
+    if (!confirm(`"${s.title}" 곡을 삭제할까요?` + (used.length ? `\n(${used.length}개 콘티에서 사용 중)` : ''))) return;
+    Store.remove('songs', s.id); leave();
+  };
+  editor.saved = editor.saved || JSON.stringify(s);
+  const dirty = () => { syncMeta(); return JSON.stringify(s) !== editor.saved; };
+
+  // 이미지 인식
+  editor.pages = editor.pages || [];
+  $('#sImg').onchange = async e => {
+    const files = [...e.target.files]; if (!files.length) return;
+    const msg = $('#omrMsg'), btn = $('#omr');
+    msg.className = 'status-msg busy'; msg.textContent = '파일을 준비하는 중…'; btn.disabled = true;
+    try {
+      editor.pages = await filesToPages(files);
+      $('#thumbs').innerHTML = editor.pages.map(p => `<img src="${p.thumb}" alt="${esc(p.name)}" title="${esc(p.name)}">`).join('');
+      msg.className = 'status-msg'; msg.textContent = `${editor.pages.length}페이지 준비 완료 — [AI로 악보 인식]을 누르세요.`;
+    } catch (err) {
+      console.error(err); editor.pages = []; $('#thumbs').innerHTML = '';
+      msg.className = 'status-msg'; msg.textContent = '⚠️ 파일을 읽지 못했습니다: ' + err.message;
+    } finally { btn.disabled = false; }
+  };
+  $('#omrLy').onclick = async () => {
+    if (!editor.pages.length) { toast('먼저 같은 악보 이미지나 PDF를 선택하세요'); return; }
+    if (!s.abc.trim()) { toast('먼저 악보를 인식하세요'); return; }
+    if (hasLyrics(s.abc) && !confirm('지금 있는 가사를 지우고 다시 읽을까요? 음표는 바뀌지 않아요.')) return;
+    const msg = $('#omrMsg'), btn = $('#omrLy');
+    msg.className = 'status-msg busy'; msg.textContent = '가사를 읽는 중…'; btn.disabled = true;
+    try {
+      s.abc = await addLyrics(editor.pages, s.abc); $('#sAbc').value = s.abc; drawScore(); drawLyrics();
+      msg.className = 'status-msg'; msg.textContent = '✅ 가사를 넣었어요. 음표와 글자가 어긋난 곳은 ABC 코드에서 고쳐 주세요.';
+    } catch (e) { msg.className = 'status-msg'; msg.textContent = '⚠️ ' + e.message; }
+    finally { btn.disabled = false; }
+  };
+  $('#omr').onclick = async () => {
+    if (!editor.pages.length) { toast('먼저 악보 이미지나 PDF를 선택하세요'); return; }
+    if (s.abc && !confirm('현재 악보를 인식 결과로 바꿀까요?')) return;
+    const msg = $('#omrMsg'), btn = $('#omr');
+    msg.className = 'status-msg busy'; msg.textContent = '악보를 읽는 중… (10~40초)'; btn.disabled = true;
+    try {
+      const abc = await recognizeImages(editor.pages, t => msg.textContent = t);
+      s.abc = abc; $('#sAbc').value = abc;
+      const title = (abc.match(/^T:\s*(.+)$/m) || [])[1];
+      if (title && !s.title) { s.title = title.trim(); $('#sTitle').value = s.title; }
+      const k = keyFromAbc(abc); if (k) { s.key = k; $('#sKey').value = k; editor.viewKey = ''; $('#viewKey').value = k; }
+      const t = tempoFromAbc(abc); if (t && !s.tempo) { s.tempo = t; $('#sTempo').value = t; $('#viewTempo').value = t; }
+      s.sections = [];
+      editor.range = { start: null, end: null }; editor.verse = 0; drawScore(); drawLyrics();
+      msg.className = 'status-msg'; msg.textContent = '✅ 인식 완료 — 원본과 비교해서 틀린 음표를 탭해 고쳐 주세요.';
+    } catch (e) {
+      msg.className = 'status-msg'; msg.textContent = '⚠️ ' + e.message;
+    } finally { btn.disabled = false; }
+  };
+
+  // ABC 직접 편집
+  $('#sAbc').oninput = debounce(e => {
+    s.abc = e.target.value;
+    const k = keyFromAbc(s.abc); if (k && !s.key) { s.key = k; $('#sKey').value = k; }
+    drawScore(); drawLyrics();
+  }, 500);
+
+  // 음표 편집 도구
+  $$('#noteBar [data-op]').forEach(b => b.onclick = () => {
+    const op = b.dataset.op;
+    if (op === 'close') { cancelRange(); hideNoteBar(); drawScore(); return; }
+    if (!editor.sel) { toast('음표를 탭해서 선택하세요'); return; }
+    const { start, end } = editor.sel;
+    const token = s.abc.slice(start, end);
+    const out = editNote(token, op);
+    if (out == null) { toast('이 기호는 ABC 코드에서 직접 수정하세요'); return; }
+    s.abc = s.abc.slice(0, start) + out + s.abc.slice(end);
+    $('#sAbc').value = s.abc;
+    if (op === 'delete') { hideNoteBar(); drawScore(); drawLyrics(); return; }
+    editor.sel = { start, end: start + out.length };
+    if (op === 'rest') drawLyrics();
+    $('#noteLbl').textContent = '선택한 음표: ' + out.trim() + (editor.curM != null ? `  (${editor.curM + 1}마디)` : '');
+    drawScore(true);
+  });
+  function hideNoteBar() { editor.sel = null; $('#noteBar').classList.add('hidden'); document.body.classList.remove('nb-open'); }
+
+  // 송폼 구간 (음표 수정 도구 안에서)
+  editor.range = editor.range || { start: null, end: null };
+  const secAt = m => (s.sections || []).find(x => m >= x.start && m <= x.end);
+  function cancelRange() { editor.range = { start: null, end: null }; updateSecUI(); }
+  function updateSecUI() {
+    const r = editor.range, m = editor.curM, hit = m != null ? secAt(m) : null;
+    $('#secPick').classList.toggle('hidden', !(r.start != null && r.end != null));
+    $('#secCancel').classList.toggle('hidden', r.start == null);
+    $('#secRemove').classList.toggle('hidden', !hit || r.start != null);
+    if (hit && r.start == null) $('#secRemove').textContent = `「${hit.label}」 구간 삭제`;
+    $('#secMsg').textContent =
+      r.start == null ? (hit ? `이 마디는 「${hit.label}」 구간 (${hit.start + 1}~${hit.end + 1}마디)` : '') :
+      r.end == null ? `${r.start + 1}마디부터 — 마지막 마디의 음표를 탭하고 [구간 끝]` :
+      `${r.start + 1}~${r.end + 1}마디 — 어떤 구간인가요?`;
+  }
+  function renumber() {
+    for (const t of SEC_PICK) {
+      const list = s.sections.filter(x => secType(x.label) === t && /^[A-Za-z]+\d*$/.test(x.label)).sort((a, b) => a.start - b.start);
+      const num = list.length > 1;
+      list.forEach((x, i) => x.label = num ? t + (i + 1) : t);
+    }
+  }
+  $$('#noteBar [data-sec]').forEach(b => b.onclick = () => {
+    const op = b.dataset.sec, r = editor.range, m = editor.curM;
+    if (op === 'cancel') { cancelRange(); drawScore(true); return; }
+    if (op === 'remove') { const hit = secAt(m); if (hit) { s.sections = s.sections.filter(x => x !== hit); renumber(); } updateSecUI(); drawScore(true); return; }
+    if (m == null) { toast('먼저 음표를 탭하세요'); return; }
+    if (op === 'start') { editor.range = { start: m, end: null }; }
+    if (op === 'end') {
+      if (r.start == null) { toast('먼저 [구간 시작]을 누르세요'); return; }
+      editor.range = { start: Math.min(r.start, m), end: Math.max(r.start, m) };
+    }
+    updateSecUI(); drawScore(true);
+  });
+  $$('#secPick [data-pick]').forEach(b => b.onclick = () => {
+    const { start: a, end: z } = editor.range; if (a == null || z == null) return;
+    s.sections = (s.sections || []).filter(x => x.end < a || x.start > z); // 겹치는 구간은 새 구간으로 대체
+    const sec = { label: b.dataset.pick, start: a, end: z };
+    s.sections.push(sec); renumber();
+    editor.range = { start: null, end: null };
+    updateSecUI(); $('#secMsg').textContent = `✅ ${sec.label}: ${a + 1}~${z + 1}마디`;
+    drawScore(true);
+  });
+
+  function onScoreClick(abcelem, tuneNumber, classes) {
+    if (!canEdit()) return;
+    const mm = String(classes || '').match(/abcjs-mm(\d+)/);
+    editor.curM = mm ? +mm[1] : null;
+    const isNote = abcelem && abcelem.el_type === 'note' && abcelem.startChar >= 0;
+    editor.sel = isNote ? { start: abcelem.startChar, end: abcelem.endChar } : null;
+    const tok = isNote ? s.abc.slice(abcelem.startChar, abcelem.endChar).trim() : '마디선';
+    $('#noteLbl').textContent = `선택: ${tok}  (${editor.curM != null ? editor.curM + 1 : '?'}마디)`;
+    $('#noteBar').classList.remove('hidden'); document.body.classList.add('nb-open');
+    updateSecUI(); syncNoteLyric();
+    if (isNote) { const ta = $('#sAbc'); try { ta.setSelectionRange(abcelem.startChar, abcelem.endChar); } catch {} }
+  }
+
+  /* ---- 가사 입력 (줄마다 문장 + 음표별) ---- */
+  editor.verse = editor.verse || 0;
+  editor.extraVerses = editor.extraVerses || 0;
+  const verseTotal = m => Math.max(1, m.verseCount, editor.verse + 1, editor.extraVerses);
+  function applyModel(m) {
+    s.abc = serializeLyrics(m, verseTotal(m)).trim() + '\n';
+    $('#sAbc').value = s.abc; drawScore(true);
+  }
+  function drawLyrics() {
+    const m = lyricModel(s.abc), V = verseTotal(m);
+    if (editor.verse >= V) editor.verse = V - 1;
+    $('#lyVerses').innerHTML = Array.from({ length: V }, (_, v) =>
+      `<button type="button" class="chip ${v === editor.verse ? '' : 'ghost'}" style="${v === editor.verse ? 'background:#1e293b' : 'color:#1e293b;border-color:#1e293b'}" data-v="${v}">${v + 1}절</button>`).join('')
+      + (V < 8 ? `<button type="button" class="chip ghost" style="color:#059669;border-color:#059669" data-vadd>+ 절 추가</button>` : '')
+      + (V > 1 ? `<button type="button" class="chip ghost" style="color:#dc2626;border-color:#dc2626" data-vdel>${editor.verse + 1}절 삭제</button>` : '');
+    $$('#lyVerses [data-v]').forEach(b => b.onclick = () => { editor.verse = +b.dataset.v; drawLyrics(); syncNoteLyric(); });
+    const add = $('#lyVerses [data-vadd]'); if (add) add.onclick = () => { editor.extraVerses = V + 1; editor.verse = V; drawLyrics(); syncNoteLyric(); };
+    const del = $('#lyVerses [data-vdel]'); if (del) del.onclick = () => {
+      if (!confirm(`${editor.verse + 1}절 가사를 모두 지울까요? 뒤 절은 한 칸씩 앞으로 당겨져요.`)) return;
+      const mm = lyricModel(s.abc); mm.music.forEach(x => x.verses.splice(editor.verse, 1));
+      editor.extraVerses = Math.max(1, V - 1); s.abc = serializeLyrics(mm, V - 1).trim() + '\n';
+      $('#sAbc').value = s.abc; editor.verse = Math.max(0, editor.verse - 1); drawScore(true); drawLyrics(); syncNoteLyric();
+    };
+    const rows = m.music.filter(x => x.slots.length);
+    $('#lyLines').innerHTML = rows.length ? rows.map((x, k) => {
+      const need = x.slots.filter(sl => !sl.cont).length, have = displayTokens(x.verses[editor.verse], x.slots).length;
+      return `<div class="lyrow"><div class="lyhead"><span>${k + 1}줄</span><span class="ch">${esc(x.chords.join(' · '))}</span>
+        <span class="cnt ${have === need ? 'ok' : have > need ? 'warn' : ''}" data-cnt="${x.li}">${have} / ${need}</span></div>
+        <input type="text" data-lyli="${x.li}" value="${esc(lyricText(displayTokens(x.verses[editor.verse], x.slots)))}" placeholder="${editor.verse + 1}절 가사 (음표 ${need}개)" autocomplete="off"></div>`;
+    }).join('') : '<p class="hint" style="margin:0">먼저 악보를 인식하거나 ABC 코드를 입력하세요.</p>';
+    $$('#lyLines [data-lyli]').forEach(inp => inp.oninput = debounce(() => {
+      const mm = lyricModel(s.abc), row = mm.music.find(x => x.li === +inp.dataset.lyli); if (!row) return;
+      const d = distribute(parseLyricInput(inp.value), row.slots);
+      row.verses[editor.verse] = d.res;
+      const c = $(`[data-cnt="${row.li}"]`); c.textContent = `${d.given} / ${d.need}${d.given > d.need ? ' · ' + (d.given - d.need) + '글자 넘침' : ''}`;
+      c.className = 'cnt ' + (d.given === d.need ? 'ok' : d.given > d.need ? 'warn' : '');
+      applyModel(mm); syncNoteLyric();
+    }, 350));
+  }
+
+  // 음표별 가사 (수정 도구 안)
+  function findSlot(m) {
+    if (!editor.sel) return null;
+    for (const row of m.music) { const i = row.slots.findIndex(sl => sl.s === editor.sel.start); if (i >= 0) return { row, i }; }
+    return null;
+  }
+  function syncNoteLyric() {
+    const m = lyricModel(s.abc), V = verseTotal(m);
+    $('#nbVerse').innerHTML = Array.from({ length: V }, (_, v) => `<option value="${v}" ${v === editor.verse ? 'selected' : ''}>${v + 1}절</option>`).join('');
+    const f = findSlot(m), inp = $('#nbLy');
+    inp.disabled = !f;
+    const t = f ? (f.row.verses[editor.verse] || [])[f.i] : '';
+    inp.value = t && t !== '*' && t !== '_' ? t : '';
+    inp.placeholder = f ? (f.row.slots[f.i].cont ? '붙임줄(이어짐)' : '글자') : '음표 선택';
+  }
+  function moveSel(dir) {
+    const m = lyricModel(s.abc); const all = m.music.flatMap(r => r.slots.filter(sl => !sl.cont));
+    let i = editor.sel ? all.findIndex(sl => sl.s === editor.sel.start) : -1;
+    i = Math.max(0, Math.min(all.length - 1, i + dir)); const sl = all[i]; if (!sl) return;
+    editor.sel = { start: sl.s, end: sl.e };
+    $('#noteLbl').textContent = `선택: ${s.abc.slice(sl.s, sl.e).trim()}`;
+    syncNoteLyric(); $('#nbLy').focus(); $('#nbLy').select();
+  }
+  function commitNoteLyric(advance) {
+    const m = lyricModel(s.abc), f = findSlot(m); if (!f) return;
+    const toks = parseLyricInput($('#nbLy').value);
+    const v = (f.row.verses[editor.verse] = (f.row.verses[editor.verse] || []).slice());
+    while (v.length < f.row.slots.length) v.push('*');
+    if (toks.length <= 1) v[f.i] = toks[0] || '*';
+    else { // 여러 글자를 치면 다음 음표들로 이어서 채움
+      let k = 0;
+      for (let i = f.i; i < f.row.slots.length && k < toks.length; i++) { if (f.row.slots[i].cont) { v[i] = '_'; continue; } v[i] = toks[k++]; }
+    }
+    applyModel(m); drawLyrics();
+    if (advance) moveSel(toks.length > 1 ? toks.length : 1); else syncNoteLyric();
+  }
+  $('#nbVerse').onchange = e => { editor.verse = +e.target.value; drawLyrics(); syncNoteLyric(); };
+  $('#nbLy').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); commitNoteLyric(true); } };
+  $('#nbLy').onchange = () => commitNoteLyric(false);
+  $('#nbNext').onclick = () => { if ($('#nbLy').value || findSlot(lyricModel(s.abc))) commitNoteLyric(true); else moveSel(1); };
+  $('#nbPrev').onclick = () => moveSel(-1);
+
+  let synth = null;
+  function drawScore(keepSel) {
+    const el = $('#score');
+    if (!s.abc.trim()) { el.innerHTML = '<div class="empty">악보 이미지를 인식하거나 ABC 코드를 입력하세요.</div>'; $('#audio').innerHTML = ''; return; }
+    const bpm = +$('#viewTempo').value || s.tempo;
+    const tr = semitones(s.key || keyFromAbc(s.abc), editor.viewKey || s.key || keyFromAbc(s.abc));
+    const shown = forDisplay(s.abc, bpm);
+    // 제목 줄 제거로 문자 위치가 달라지므로, 편집용으로는 원본과의 오프셋을 보정
+    const offset = shownOffset(s.abc, shown);
+    const r = editor.range;
+    const tune = renderScore(el, shown, {
+      transpose: tr, sections: s.sections, pending: r.start != null ? { start: r.start, end: r.end ?? r.start } : null,
+      style: 'highlight', verseNums: Settings.get().verseNums !== false,
+      onClick: (e, n, c) => { if (e && e.startChar != null) e = { ...e, startChar: e.startChar + offset(e.startChar), endChar: e.endChar + offset(e.startChar) }; onScoreClick(e, n, c); }
+    });
+    if (!keepSel) hideNoteBar();
+    if (tune && window.ABCJS.synth.supportsAudio()) {
+      if (!synth) { synth = new ABCJS.synth.SynthController(); synth.load('#audio', null, { displayPlay: true, displayProgress: true, displayRestart: true, displayWarp: true }); }
+      synth.setTune(tune, false, { midiTranspose: tr }).catch(() => {});
+    }
+  }
+  rerenderScores = () => drawScore(true);
+  mountZoomBar();
+  if (!canEdit()) $$('#sTitle,#sArtist,#sYt,#sKey,#sTempo').forEach(e => e.disabled = true);
+  drawScore(); drawLyrics();
+}
+
+// 표시용 ABC(제목줄 제거/템포 삽입)와 원본의 문자 위치 차이 계산
+function shownOffset(orig, shown) {
+  // 원본을 줄 단위로 비교해 표시본의 각 위치를 원본 위치로 되돌리는 함수
+  const oLines = orig.split('\n'), sLines = shown.split('\n');
+  const map = []; let oi = 0, oPos = 0, sPos = 0;
+  const oStarts = []; { let p = 0; for (const l of oLines) { oStarts.push(p); p += l.length + 1; } }
+  for (const sl of sLines) {
+    let found = -1;
+    for (let j = oi; j < oLines.length; j++) { if (oLines[j] === sl) { found = j; break; } }
+    if (found >= 0) { map.push([sPos, oStarts[found] - sPos]); oi = found + 1; }
+    sPos += sl.length + 1;
+  }
+  return (pos) => { let d = 0; for (const [p, off] of map) { if (p <= pos) d = off; else break; } return d; };
+}
+
+/* ---------- 콘티 편집 ---------- */
+function viewSetlistEdit() {
+  if (!editor) {
+    const src = state.id ? Store.get('setlists', state.id) : null;
+    editor = { sl: src ? clone(src) : { title: '', date: today(), leader: '', memo: '', items: [] } };
+    editor.saved = JSON.stringify(editor.sl);
+  }
+  const sl = editor.sl;
+  app.innerHTML = `
+    <div class="bar">
+      <button class="btn sm" id="back">← 목록</button><div class="sp"></div>
+      ${state.id ? `<button class="btn sm" id="view">보기</button>` : ''}
+      <button class="btn pri ed" id="save">저장</button>
+    </div>
+    <div class="card">
+      <label>콘티 제목<input type="text" id="lTitle" value="${esc(sl.title)}" placeholder="예: 주일 2부 예배"></label>
+      <div class="row">
+        <label>날짜<input type="date" id="lDate" value="${esc(sl.date)}"></label>
+        <label>인도자<input type="text" id="lLeader" value="${esc(sl.leader)}"></label>
+      </div>
+      <label>전체 메모<textarea id="lMemo" placeholder="예배 흐름, 기도 타이밍 등">${esc(sl.memo)}</textarea></label>
+    </div>
+    <div class="card">
+      <h3>곡 순서</h3>
+      <div id="items"></div>
+      <button class="btn block" id="add">＋ 곡 추가</button>
+    </div>
+    ${state.id ? `<button class="btn danger block" id="del">이 콘티 삭제</button>` : ''}`;
+
+  const syncMeta = () => { sl.title = $('#lTitle').value.trim(); sl.date = $('#lDate').value; sl.leader = $('#lLeader').value.trim(); sl.memo = $('#lMemo').value; };
+  ['#lTitle', '#lDate', '#lLeader', '#lMemo'].forEach(id => $(id).oninput = syncMeta);
+  const dirty = () => { syncMeta(); return JSON.stringify(sl) !== editor.saved; };
+  const save = () => {
+    syncMeta(); if (!sl.title) sl.title = (sl.date || '') + ' 콘티';
+    const saved = Store.save('setlists', sl); sl.id = saved.id; state.id = saved.id; editor.saved = JSON.stringify(sl);
+    toast('저장했습니다'); return saved;
+  };
+  $('#save').onclick = () => { save(); go('setlist-view', sl.id); };
+  $('#back').onclick = () => { if (dirty() && !confirm('저장하지 않은 변경이 있습니다. 나갈까요?')) return; go('setlists'); };
+  if ($('#view')) $('#view').onclick = () => { if (dirty()) save(); go('setlist-view', sl.id); };
+  if ($('#del')) $('#del').onclick = () => { if (confirm('이 콘티를 삭제할까요?')) { Store.remove('setlists', sl.id); go('setlists'); } };
+  $('#add').onclick = () => pickSong(song => {
+    sl.items.push({ songId: song.id, key: song.key || '', tempo: song.tempo || '', form: defaultForm(song), memo: '' });
+    drawItems();
+  });
+
+  function drawItems() {
+    const box = $('#items');
+    if (!sl.items.length) { box.innerHTML = '<p class="hint">곡을 추가하세요.</p>'; return; }
+    box.innerHTML = sl.items.map((it, i) => {
+      const song = Store.get('songs', it.songId);
+      const labels = formLabels(song);
+      return `<div class="item" data-i="${i}">
+        <div class="itemhead"><span class="num">${i + 1}</span><span class="t">${esc(song?.title || '(삭제된 곡)')}</span>
+          <button class="btn sm" data-a="up" ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button class="btn sm" data-a="down" ${i === sl.items.length - 1 ? 'disabled' : ''}>↓</button>
+          <button class="btn sm" data-a="swap">바꾸기</button>
+          <button class="btn sm danger" data-a="rm">✕</button></div>
+        <div class="row">
+          <label>키 ${song?.key ? `(원키 ${esc(song.key)})` : ''}<select data-f="key">${keyOptions(it.key, true)}</select></label>
+          <label>템포<input type="number" inputmode="numeric" data-f="tempo" value="${esc(it.tempo)}"></label>
+        </div>
+        <label style="margin-bottom:0">송폼 <span style="font-weight:400">(칩을 탭하면 삭제)</span></label>
+        <div class="formchips chips" data-form>${chipsHtml(parseForm(it.form), '', (l, j) => `data-rmf="${j}"`)}</div>
+        <div class="chips" style="margin-bottom:6px">${chipsHtml(labels, 'ghost sm', l => `data-addf="${esc(l)}" style="color:${secColor(l)}"`)}</div>
+        <input type="text" data-f="form" value="${esc(it.form)}" placeholder="I V1 PC C V2 PC C B C O">
+        <input type="text" data-f="memo" value="${esc(it.memo)}" placeholder="곡 메모 (예: 마지막 C 키업 +1)" style="margin-top:6px">
+      </div>`;
+    }).join('');
+    $$('.item', box).forEach(row => {
+      const i = +row.dataset.i, it = sl.items[i];
+      row.querySelectorAll('[data-a]').forEach(b => b.onclick = () => {
+        const a = b.dataset.a;
+        if (a === 'swap') return pickSong(song => {
+          sl.items[i] = { ...sl.items[i], songId: song.id, key: song.key || '', tempo: song.tempo || '', form: defaultForm(song) };
+          drawItems(); toast(`「${song.title}」(으)로 바꿨어요`);
+        });
+        if (a === 'rm') { if (!confirm('이 곡을 콘티에서 뺄까요?')) return; sl.items.splice(i, 1); }
+        if (a === 'up') [sl.items[i - 1], sl.items[i]] = [sl.items[i], sl.items[i - 1]];
+        if (a === 'down') [sl.items[i + 1], sl.items[i]] = [sl.items[i], sl.items[i + 1]];
+        drawItems();
+      });
+      const redrawForm = () => {
+        row.querySelector('[data-form]').innerHTML = chipsHtml(parseForm(it.form), '', (l, j) => `data-rmf="${j}"`);
+        row.querySelector('[data-f=form]').value = it.form; bindRm();
+      };
+      const bindRm = () => row.querySelectorAll('[data-rmf]').forEach(c => c.onclick = () => {
+        const f = parseForm(it.form); f.splice(+c.dataset.rmf, 1); it.form = f.join(' '); redrawForm();
+      });
+      bindRm();
+      row.querySelectorAll('[data-addf]').forEach(c => c.onclick = () => { it.form = [...parseForm(it.form), c.dataset.addf].join(' '); redrawForm(); });
+      row.querySelector('[data-f=key]').onchange = e => it.key = e.target.value;
+      row.querySelector('[data-f=tempo]').oninput = e => it.tempo = +e.target.value || '';
+      row.querySelector('[data-f=memo]').oninput = e => it.memo = e.target.value;
+      const fi = row.querySelector('[data-f=form]');
+      fi.oninput = () => { it.form = fi.value; row.querySelector('[data-form]').innerHTML = chipsHtml(parseForm(it.form), '', (l, j) => `data-rmf="${j}"`); bindRm(); };
+    });
+  }
+  drawItems();
+}
+
+function pickSong(cb) {
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div class="sheet"><div class="bar" style="margin:0"><b>곡 선택</b><div class="sp"></div><button class="btn sm" data-x>닫기</button></div>
+    <input type="search" placeholder="검색" id="pq" style="margin-top:8px"><div class="list" id="pl"></div></div>`;
+  document.body.appendChild(m);
+  const close = () => m.remove();
+  m.onclick = e => { if (e.target === m || e.target.hasAttribute('data-x')) close(); };
+  const draw = () => {
+    const q = $('#pq', m).value.trim().toLowerCase();
+    const list = Store.data.songs.filter(s => !q || (s.title + ' ' + (s.artist || '')).toLowerCase().includes(q)).sort((a, b) => (a.title || '').localeCompare(b.title || '', 'ko'));
+    $('#pl', m).innerHTML = list.length ? list.map(s => `<button class="it" data-id="${s.id}"><span class="k">${esc(s.key || '-')}</span><div class="t">${esc(s.title)}</div><div class="s">${esc(s.artist || '')}</div></button>`).join('')
+      : '<div class="empty">곡이 없습니다. 곡 라이브러리에서 먼저 추가하세요.</div>';
+    $$('#pl .it', m).forEach(b => b.onclick = () => { cb(Store.get('songs', b.dataset.id)); close(); });
+  };
+  $('#pq', m).oninput = draw; draw();
+}
+
+/* ---------- 콘티 보기 / PDF ---------- */
+function viewSetlistView() {
+  const sl = Store.get('setlists', state.id);
+  if (!sl) { go('setlists'); return; }
+  const s = Settings.get();
+  app.innerHTML = `
+    <div class="bar">
+      <button class="btn sm" id="back">← 목록</button><div class="sp"></div>
+      <button class="btn sm ed" id="dup">복제</button>
+      <button class="btn sm ed" id="edit">편집</button>
+      <button class="btn acc" id="pdf">PDF</button>
+    </div>
+    <div class="card" id="slTop">
+      <div style="font-size:20px;font-weight:800">${esc(sl.title)}</div>
+      <div class="hint" style="margin:4px 0 0">${esc(sl.date || '')}${sl.leader ? ' · 인도 ' + esc(sl.leader) : ''}</div>
+      ${sl.memo ? `<div class="memo">${esc(sl.memo).replace(/\n/g, '<br>')}</div>` : ''}
+      <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:12px">
+        <label class="check"><input type="checkbox" id="optCover" ${s.pdfCover !== false ? 'checked' : ''}> 표지(곡 순서표) 포함</label>
+        <label class="check"><input type="checkbox" id="optNew" ${s.pdfNewPage !== false ? 'checked' : ''}> 곡마다 새 페이지</label>
+      </div>
+      <div class="status-msg" id="pdfMsg"></div>
+      <button class="btn block acc" id="liveBtn" style="margin-top:10px">▶ 시작 (전체화면)</button>
+    </div>
+    <div id="blocks"></div>`;
+  $('#back').onclick = () => go('setlists');
+  $('#edit').onclick = () => go('setlist-edit', sl.id);
+  $('#dup').onclick = () => {
+    const title = prompt('복제할 콘티 제목', (sl.title || '콘티') + ' (복사)'); if (title == null) return;
+    const copy = clone(sl); delete copy.id; delete copy.createdAt;
+    copy.title = title.trim() || sl.title; copy.date = today();
+    const saved = Store.save('setlists', copy);
+    toast('콘티를 복제했어요 — 날짜와 곡을 바꿔 보세요');
+    go('setlist-edit', saved.id);
+  };
+  $('#optCover').onchange = e => Settings.set({ pdfCover: e.target.checked });
+  $('#optNew').onchange = e => Settings.set({ pdfNewPage: e.target.checked });
+  $('#pdf').onclick = async () => {
+    const btn = $('#pdf'), msg = $('#pdfMsg');
+    btn.disabled = true; msg.className = 'status-msg busy'; msg.textContent = 'PDF 만드는 중…';
+    try { await exportPdf(cur, { cover: $('#optCover').checked, newPage: $('#optNew').checked }); msg.className = 'status-msg'; msg.textContent = '✅ PDF를 저장했습니다.'; }
+    catch (e) { console.error(e); msg.className = 'status-msg'; msg.textContent = '⚠️ PDF 실패: ' + e.message; }
+    finally { btn.disabled = false; }
+  };
+  const blocks = $('#blocks');
+  const cur = clone(sl); // 이 화면에서 송폼을 바로 고치고 저장
+  blocks.innerHTML = (cur.items || []).map((it, i) => {
+    const song = Store.get('songs', it.songId);
+    if (!song) return `<div class="songblock"><span class="num">${i + 1}</span> (삭제된 곡)</div>`;
+    const key = it.key || song.key; const bpm = it.tempo || song.tempo;
+    return `<div class="songblock" data-blk="${i}">
+      <div class="songhead"><span class="num">${i + 1}</span><h2>${esc(song.title)}</h2>
+        ${ytInfo(song.youtube) ? `<button class="btn yt" data-yt="${i}">▶ 유튜브</button>` : ''}
+        <button class="btn sm" data-songedit="${song.id}">${canEdit() ? '곡 수정' : '악보'}</button>
+        <span class="meta" data-meta="${i}">${key ? 'Key ' + esc(key) : ''}${bpm ? ' · ♩=' + bpm : ''}</span></div>
+      ${song.artist ? `<div class="hint" style="margin:4px 0 0 36px">${esc(song.artist)}</div>` : ''}
+      <div class="ytbox hidden" data-ytbox="${i}"></div>
+      <div class="formline">
+        <div class="formrow"><span class="formlbl">송폼</span><div class="chips" data-fc="${i}"></div>
+          <button class="btn sm ed" data-fedit="${i}">편집</button></div>
+        <div class="formedit hidden" data-fe="${i}">
+          <p class="hint" style="margin:0 0 6px">아래 칩을 누르면 순서대로 추가돼요. 위 송폼의 칩을 누르면 빠져요.</p>
+          <div class="chips">${chipsHtml(formLabels(song), 'ghost', l => `data-fadd="${esc(l)}" style="color:${secColor(l)}"`)}</div>
+          <div class="row" style="margin-top:8px">
+            <input type="text" data-ftxt="${i}" value="${esc(it.form)}" placeholder="I V1 PC C V2 PC C B C O">
+            <button class="btn sm" data-fundo="${i}" style="flex:none">⌫</button>
+            <button class="btn sm danger" data-fclr="${i}" style="flex:none">지우기</button>
+          </div>
+          <button class="btn pri sm block" data-fdone="${i}" style="margin-top:8px">완료</button>
+        </div>
+      </div>
+      ${it.memo ? `<div class="memo">${esc(it.memo)}</div>` : ''}
+      <div class="score" data-score="${i}" style="margin-top:10px;border:0"></div>
+    </div>`;
+  }).join('') || '<div class="empty">곡이 없습니다. [편집]에서 곡을 추가하세요.</div>';
+
+  const renderOne = i => {
+    const it = cur.items[i], song = Store.get('songs', it.songId); const el = $(`[data-score="${i}"]`);
+    if (!song || !el) return;
+    if (!song.abc) { el.innerHTML = '<div class="empty" style="padding:14px">악보 없음</div>'; return; }
+    const [abc, o] = setlistScoreArgs(song, it, false);
+    if (canEdit()) o.onClick = (e, n, cls) => scoreTap(i, cls);
+    renderScore(el, abc, o);
+  };
+  const drawForm = i => {
+    const box = $(`[data-fc="${i}"]`); if (!box) return;
+    const editing = !$(`[data-fe="${i}"]`).classList.contains('hidden');
+    const f = parseForm(cur.items[i].form);
+    box.innerHTML = f.length ? chipsHtml(f, '', (l, j) => editing ? `data-frm="${j}"` : '')
+      : '<span class="hint" style="margin:0">아직 없음 — [편집]을 눌러 입력</span>';
+    box.querySelectorAll('[data-frm]').forEach(c => c.onclick = () => { f.splice(+c.dataset.frm, 1); setForm(i, f.join(' ')); });
+    if (!editing) {
+      const L = liveOn() ? cur.live : null;
+      box.querySelectorAll('.chip').forEach((c, j) => {
+        if (L && L.i === i && L.j === j) c.classList.add('now');
+        if (L && canEdit()) c.onclick = () => chipCheck(i, j);
+      });
+    }
+    const t = $(`[data-ftxt="${i}"]`); if (t && document.activeElement !== t) t.value = cur.items[i].form || '';
+  };
+  const saveSoon = debounce(() => Store.patch('setlists', cur.id, { items: cur.items }), 400);
+  const setForm = (i, str) => { cur.items[i].form = str; drawForm(i); renderOne(i); saveSoon(); };
+  (cur.items || []).forEach((it, i) => {
+    if (!$(`[data-fc="${i}"]`)) return;
+    drawForm(i);
+    $(`[data-fedit="${i}"]`).onclick = () => { $(`[data-fe="${i}"]`).classList.toggle('hidden'); drawForm(i); };
+    $(`[data-fdone="${i}"]`).onclick = () => { $(`[data-fe="${i}"]`).classList.add('hidden'); drawForm(i); Store.patch('setlists', cur.id, { items: cur.items }); toast('송폼을 저장했습니다'); };
+    $$(`[data-fe="${i}"] [data-fadd]`).forEach(c => c.onclick = () => setForm(i, [...parseForm(cur.items[i].form), c.dataset.fadd].join(' ')));
+    $(`[data-fundo="${i}"]`).onclick = () => { const f = parseForm(cur.items[i].form); f.pop(); setForm(i, f.join(' ')); };
+    $(`[data-fclr="${i}"]`).onclick = () => setForm(i, '');
+    $(`[data-ftxt="${i}"]`).oninput = e => setForm(i, e.target.value);
+  });
+  $$('[data-songedit]', blocks).forEach(b => b.onclick = () => go('song-edit', b.dataset.songedit, { view: 'setlist-view', id: sl.id }));
+  $$('[data-yt]', blocks).forEach(b => b.onclick = () => {
+    const i = +b.dataset.yt, box = $(`[data-ytbox="${i}"]`), info = ytInfo(Store.get('songs', cur.items[i].songId)?.youtube);
+    if (!box || !info) return;
+    const open = box.classList.toggle('hidden') === false;
+    box.innerHTML = open ? ytEmbed(info) : ''; // 닫으면 재생도 멈춤
+    b.textContent = open ? '✕ 닫기' : '▶ 유튜브';
+  });
+  /* ---------- 라이브 (예배 중 실시간 변경) ---------- */
+  function liveOn() { const L = cur.live; return !!(L && L.on && Date.now() - (L.at || 0) < 8 * 3600e3); }
+  const stops = () => (cur.items || []).flatMap((it, i) => { const f = parseForm(it.form); return f.length ? f.map((l, j) => ({ i, j, l })) : [{ i, j: -1, l: '' }]; });
+  const songTitle = i => Store.get('songs', cur.items[i]?.songId)?.title || '';
+  const me = () => (Store.members.find(m => m.uid === Store.user?.uid)?.name) || Store.user?.displayName || '';
+  const myUid = () => Store.user?.uid || 'local';
+  const mkMsg = (text, extra = {}) => ({ text, at: Date.now(), by: me(), uid: myUid(), ...extra });
+  function pushLive(patch) {
+    cur.live = { ...(cur.live || {}), ...patch, at: Date.now(), by: me() };
+    Store.patch('setlists', cur.id, { live: cur.live }); updateLive(null, true);
+  }
+  function setLive(i, j) { pushLive({ on: true, i, j }); }
+  /* 송폼 라벨 → 곡에 지정된 구간(마디 범위) */
+  function secForLabel(song, label) {
+    const secs = song?.sections || []; if (!label) return null;
+    return secs.find(x => x.label === label)
+      || secs.find(x => isGroup(x, secs) && secType(x.label) === secType(label))
+      || secs.find(x => secType(x.label) === secType(label)) || null;
+  }
+  function sendAt(i, j, text, kind) {
+    const song = Store.get('songs', cur.items[i]?.songId), label = j >= 0 ? parseForm(cur.items[i].form)[j] : '';
+    const sec = secForLabel(song, label);
+    pushLive({ on: true, i, j, msg: mkMsg(text, { kind, i, label, a: sec?.start ?? null, b: sec?.end ?? null, color: label ? secColor(label) : '#d97706' }) });
+  }
+  // 인도자가 송폼 칩을 누르면: 진행 위치 이동 + 나머지에게 "악보 확인"
+  function chipCheck(i, j) { const l = parseForm(cur.items[i].form)[j]; sendAt(i, j, `악보 확인 · ${l}`, 'check'); }
+  // 인도자가 악보의 구간(마디)을 누르면: 그 구간으로 "악보 확인"
+  function scoreTap(i, cls) {
+    if (!liveOn() && !perfOn()) return;
+    const mm = String(cls || '').match(/abcjs-mm(\d+)/); if (!mm) return;
+    const m = +mm[1], song = Store.get('songs', cur.items[i].songId), secs = song?.sections || [];
+    const sec = secs.find(x => m >= x.start && m <= x.end);
+    const form = parseForm(cur.items[i].form);
+    let j = sec ? form.findIndex(l => l === sec.label) : -1;
+    if (sec && j < 0) j = form.findIndex(l => secType(l) === secType(sec.label));
+    const text = sec ? `악보 확인 · ${sec.label}` : `악보 확인 · ${m + 1}마디`;
+    pushLive({ on: true, i, j: j >= 0 ? j : (cur.live?.i === i ? cur.live.j : -1),
+      msg: mkMsg(text, { kind: 'check', i, label: sec?.label || '', a: sec ? sec.start : m, b: sec ? sec.end : m, color: sec ? secColor(sec.label) : '#d97706' }) });
+  }
+  function scrollToBlock(i) {
+    const b = $(`[data-blk="${i}"]`); if (!b) return;
+    const top = b.getBoundingClientRect().top + scrollY - (perfOn() ? 6 : $('header.top').offsetHeight + 8);
+    window.scrollTo({ top, behavior: 'smooth' });
+  }
+  /* 받은 사람 화면: 해당 구간 마디를 깜빡이며 그 위치로 스크롤 */
+  function flashSection(i, a, b, color) {
+    const el = $(`[data-score="${i}"]`); if (!el) { scrollToBlock(i); return; }
+    const NS = 'http://www.w3.org/2000/svg'; let firstY = null;
+    $$('.flashm').forEach(r => r.remove());
+    el.querySelectorAll('svg').forEach(svg => {
+      const { meas, lines } = measureGeometry(svg);
+      for (let m = a; m <= b; m++) {
+        const g = meas[m]; if (!g) continue; const L = lines[g.line];
+        const r = document.createElementNS(NS, 'rect');
+        Object.entries({ x: g.x1, y: L.y1 - 6, width: Math.max(4, g.x2 - g.x1), height: L.y2 - L.y1 + 12, fill: color || '#f59e0b', 'fill-opacity': .38, rx: 4, 'pointer-events': 'none' }).forEach(([k, v]) => r.setAttribute(k, v));
+        r.classList.add('sec-hl', 'flashm'); svg.insertBefore(r, svg.firstChild);
+        setTimeout(() => r.remove(), 6500);
+        if (firstY == null) { const bb = r.getBoundingClientRect(); firstY = bb.top + scrollY; }
+      }
+    });
+    if (firstY != null) window.scrollTo({ top: Math.max(0, firstY - (perfOn() ? 70 : $('header.top').offsetHeight + 60)), behavior: 'smooth' });
+    else scrollToBlock(i);
+  }
+  function showLiveMsg(m) {
+    const el = $('#liveMsg'); el.innerHTML = `${esc(m.text)}<small>${esc(m.by || '')}</small>`;
+    el.classList.add('show'); try { navigator.vibrate && navigator.vibrate([120, 60, 120]); } catch {}
+    clearTimeout(showLiveMsg._t); showLiveMsg._t = setTimeout(() => el.classList.remove('show'), 6000);
+  }
+  function handleMsg(m) {
+    const mine = m.uid && m.uid === myUid();
+    if (perfOn()) perfAlert(m, mine); else if (!mine) showLiveMsg(m);
+    if (mine) return;
+    if (m.i != null && m.a != null) flashSection(m.i, m.a, m.b, m.color);
+    else if (m.i != null && (perfOn() || Settings.get().liveFollow !== false)) scrollToBlock(m.i);
+  }
+
+  /* ---------- 전체화면 진행 모드 ---------- */
+  const perfOn = () => document.body.classList.contains('perf');
+  const CMDS = [['1절 한 번 더', /^V1?$/], ['2절로', /^V2$/], ['처음부터 다시', 'first'], ['코러스 다시', /^C\d*$/],
+    ['프리코러스로', /^PC/], ['브릿지로', /^B/], ['엔딩으로', /^(O|T)/], ['천천히'], ['빠르게'], ['조용히'], ['다 같이 크게'], ['마무리']];
+  function perfNow() {
+    const L = cur.live || {}, box = $('#perfBox'); if (!box) return;
+    const st = liveOn() && L.j >= 0 ? parseForm(cur.items[L.i]?.form)[L.j] : '';
+    box.querySelector('.pnow').textContent = liveOn() ? `● ${L.i + 1}. ${songTitle(L.i)}${st ? ' · ' + st : ''}` : '라이브 대기 중';
+  }
+  function perfAlert(m, mine) {
+    const box = $('#perfBox'); if (!box) return;
+    box.querySelector('.pmsg').textContent = mine ? `보냄 ✓ ${m.text}` : m.text;
+    box.querySelector('.pby').textContent = mine ? '' : (m.by || '');
+    box.classList.remove('hot', 'chk'); void box.offsetWidth;
+    if (!mine) {
+      box.classList.add(m.kind === 'check' ? 'chk' : 'hot');
+      try { navigator.vibrate && navigator.vibrate(m.kind === 'check' ? 150 : [150, 80, 150]); } catch {}
+      clearTimeout(perfAlert._t); perfAlert._t = setTimeout(() => box.classList.remove('hot', 'chk'), 9000);
+    }
+  }
+  function sendCmd([text, target]) {
+    const L = cur.live || {}; const i = L.i ?? 0;
+    const form = parseForm(cur.items[i]?.form);
+    let j = target === 'first' ? (form.length ? 0 : -1) : target ? form.findIndex(l => target.test(l)) : -1;
+    if (target && target !== 'first' && j < 0 && text.startsWith('1절')) j = form.findIndex(l => secType(l) === 'V');
+    if (j >= 0) sendAt(i, j, text, 'cmd'); else pushLive({ on: true, msg: mkMsg(text, { kind: 'cmd', i }) });
+  }
+  function openPerfMenu() {
+    let mnu = $('#perfMenu'); if (mnu) { mnu.remove(); return; }
+    mnu = document.createElement('div'); mnu.className = 'perfmenu'; mnu.id = 'perfMenu';
+    mnu.style.top = ($('#perfBox').getBoundingClientRect().bottom + 8) + 'px';
+    mnu.innerHTML = `<div class="g">${CMDS.map((c, k) => `<button data-c="${k}">${esc(c[0])}</button>`).join('')}
+        <button class="nav" data-lv="prev">◀ 이전 구간</button><button class="nav" data-lv="next">다음 구간 ▶</button>
+        <button class="nav" data-lv="kd">키 −1</button><button class="nav" data-lv="ku">키 +1</button></div>
+      <div class="row"><input type="text" id="pmTxt" placeholder="직접 입력"><button class="btn pri" id="pmSend" style="flex:none">보내기</button></div>
+      <div class="row"><button class="btn sm" id="pmClose">닫기</button><button class="btn sm danger" id="pmEnd">라이브 종료</button></div>
+      <p class="hint" style="margin:8px 0 0">악보의 송폼 칩이나 구간을 누르면 팀원에게 「악보 확인」이 가요.</p>`;
+    document.body.appendChild(mnu);
+    mnu.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { sendCmd(CMDS[+b.dataset.c]); mnu.remove(); });
+    mnu.querySelectorAll('[data-lv]').forEach(b => b.onclick = () => liveAction(b.dataset.lv));
+    mnu.querySelector('#pmSend').onclick = () => { const t = mnu.querySelector('#pmTxt').value.trim(); if (t) { pushLive({ on: true, msg: mkMsg(t, { kind: 'cmd', i: cur.live?.i }) }); mnu.remove(); } };
+    mnu.querySelector('#pmClose').onclick = () => mnu.remove();
+    mnu.querySelector('#pmEnd').onclick = () => { if (confirm('라이브를 종료할까요?')) { cur.live = { ...(cur.live || {}), on: false }; Store.patch('setlists', cur.id, { live: cur.live }); updateLive(null, true); perfNow(); mnu.remove(); } };
+  }
+  async function enterPerf() {
+    document.body.classList.add('perf');
+    const box = document.createElement('div'); box.className = 'perfbox'; box.id = 'perfBox';
+    box.innerHTML = `<div class="pnow"></div><div class="pmsg">${canEdit() ? '알림 준비 완료' : '인도자의 알림이 여기에 떠요'}</div><div class="pby"></div>
+      ${canEdit() ? '<button class="pmenu" id="pMenuBtn">명령 보내기 ▾</button>' : ''}`;
+    document.body.appendChild(box);
+    const x = document.createElement('button'); x.className = 'perfx'; x.id = 'perfX'; x.textContent = '✕'; x.setAttribute('aria-label', '전체화면 끝내기');
+    document.body.appendChild(x); x.onclick = exitPerf;
+    if ($('#pMenuBtn')) $('#pMenuBtn').onclick = openPerfMenu;
+    try { if (document.documentElement.requestFullscreen && !document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch {}
+    try { if (navigator.wakeLock) perfWake = await navigator.wakeLock.request('screen'); } catch {}
+    if (canEdit() && !liveOn()) { const f = stops()[0]; setLive(f ? f.i : 0, f ? f.j : -1); }
+    perfNow(); rerenderScores && rerenderScores();
+    setTimeout(() => scrollToBlock(liveOn() ? cur.live.i : 0), 150);
+  }
+  function exitPerf() {
+    if (canEdit() && liveOn() && confirm('라이브도 종료할까요?\n(취소하면 라이브는 계속돼요)')) { cur.live = { ...(cur.live || {}), on: false }; Store.patch('setlists', cur.id, { live: cur.live }); }
+    leavePerf(); updateLive(null, true); rerenderScores && rerenderScores();
+  }
+  let seenMsg = cur.live?.msg?.at || 0;
+  function updateLive(prev, local) {
+    const on = liveOn(), L = cur.live || {};
+    document.body.classList.toggle('live-on', on && canEdit());
+    const bar = $('#liveBar'); bar.classList.toggle('on', on);
+    $('#liveFollow').checked = Settings.get().liveFollow !== false;
+    if (on) {
+      const st = L.j >= 0 ? parseForm(cur.items[L.i]?.form)[L.j] : '';
+      $('#liveTxt').textContent = `LIVE · ${L.i + 1}. ${songTitle(L.i)}${st ? ' · ' + st : ''}`;
+    }
+    $('#liveBtn').textContent = on ? (canEdit() ? '▶ 전체화면으로 진행 (라이브 중)' : '▶ 전체화면으로 보기 (라이브 중)') : '▶ 시작 (전체화면)';
+    perfNow();
+    $$('[data-blk]').forEach(b => b.classList.toggle('livecur', on && +b.dataset.blk === L.i));
+    (cur.items || []).forEach((it, i) => drawForm(i));
+    // 진행 패널 (인도자·메인건반)
+    let ctl = $('#liveCtl');
+    if (on && canEdit() && !perfOn()) {
+      if (!ctl) {
+        ctl = document.createElement('div'); ctl.className = 'livectl'; ctl.id = 'liveCtl';
+        ctl.innerHTML = `<button data-lv="prev" aria-label="이전 구간">◀</button><div class="now" id="lvNow"></div><button data-lv="next" aria-label="다음 구간">▶</button>
+          <button class="k" data-lv="kd">키−</button><button class="k" data-lv="ku">키+</button><button data-lv="msg" aria-label="알림 보내기">💬</button><button data-lv="end" aria-label="라이브 종료">■</button>`;
+        document.body.appendChild(ctl);
+        ctl.querySelectorAll('[data-lv]').forEach(b => b.onclick = () => liveAction(b.dataset.lv));
+      }
+      const st = L.j >= 0 ? parseForm(cur.items[L.i]?.form)[L.j] : '—';
+      $('#lvNow').innerHTML = `${L.i + 1}. ${esc(songTitle(L.i))}<small>지금 ${esc(st || '—')} · Key ${esc(cur.items[L.i]?.key || Store.get('songs', cur.items[L.i]?.songId)?.key || '-')}</small>`;
+    } else if (ctl) ctl.remove();
+    // 따라가기: 곡이 바뀌면 그 곡으로 스크롤
+    if (on && Settings.get().liveFollow !== false && (!prev || prev.i !== L.i || !prev.on)) scrollToBlock(L.i);
+    // 알림 메시지
+    if (L.msg && L.msg.at > seenMsg) { seenMsg = L.msg.at; if (Date.now() - L.msg.at < 60e3) handleMsg(L.msg); }
+  }
+  function liveAction(a) {
+    const L = cur.live || {}, all = stops();
+    if (a === 'prev' || a === 'next') {
+      let k = all.findIndex(x => x.i === L.i && x.j === L.j);
+      k = Math.max(0, Math.min(all.length - 1, k + (a === 'next' ? 1 : -1)));
+      const x = all[k]; if (x) setLive(x.i, x.j); return;
+    }
+    if (a === 'kd' || a === 'ku') {
+      const it = cur.items[L.i]; if (!it) return;
+      const song = Store.get('songs', it.songId);
+      it.key = shiftKey(it.key || song?.key, a === 'ku' ? 1 : -1);
+      Store.patch('setlists', cur.id, { items: cur.items });
+      renderOne(L.i); updateMeta(L.i); updateLive(cur.live, true);
+      pushLive({ msg: mkMsg(`키 ${a === 'ku' ? '업' : '다운'} → ${it.key}`, { kind: 'cmd', i: L.i }) });
+      return;
+    }
+    if (a === 'end') { if (confirm('라이브를 종료할까요?')) { cur.live = { ...(cur.live || {}), on: false }; Store.patch('setlists', cur.id, { live: cur.live }); updateLive(null, true); } return; }
+    if (a === 'msg') {
+      const m = document.createElement('div'); m.className = 'modal';
+      const presets = ['C 한 번 더', '후렴 반복', '브릿지로', '처음부터', '키 업', '천천히', '빠르게', '조용히', '마무리', '기도 반주'];
+      m.innerHTML = `<div class="sheet"><div class="bar" style="margin:0"><b>팀 전체에 알림</b><div class="sp"></div><button class="btn sm" data-x>닫기</button></div>
+        <div class="chips" style="margin-top:10px">${presets.map(t => `<button type="button" class="chip" style="background:#be123c" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+        <div class="row" style="margin-top:10px"><input type="text" id="lvTxt" placeholder="직접 입력"><button class="btn pri" id="lvSend" style="flex:none">보내기</button></div></div>`;
+      document.body.appendChild(m);
+      const send = t => { t = t.trim(); if (!t) return; pushLive({ msg: mkMsg(t, { kind: 'cmd', i: cur.live?.i }) }); m.remove(); };
+      m.onclick = e => { if (e.target === m || e.target.hasAttribute('data-x')) m.remove(); };
+      m.querySelectorAll('[data-t]').forEach(b => b.onclick = () => send(b.dataset.t));
+      m.querySelector('#lvSend').onclick = () => send(m.querySelector('#lvTxt').value);
+    }
+  }
+  const updateMeta = i => {
+    const it = cur.items[i], song = Store.get('songs', it.songId), el = $(`[data-meta="${i}"]`); if (!el || !song) return;
+    const key = it.key || song.key, bpm = it.tempo || song.tempo;
+    el.textContent = `${key ? 'Key ' + key : ''}${bpm ? ' · ♩=' + bpm : ''}`;
+  };
+  $('#liveBtn').onclick = () => enterPerf();
+  $('#liveFollow').onchange = e => Settings.set({ liveFollow: e.target.checked });
+  // 다른 사람이 바꾼 내용 실시간 반영
+  viewHook = () => {
+    const n = Store.get('setlists', cur.id); if (!n) { go('setlists'); return; }
+    const ni = n.items || [];
+    if (ni.length !== cur.items.length || ni.some((x, i) => x.songId !== cur.items[i].songId)) { render(); return; }
+    ni.forEach((x, i) => {
+      const c = cur.items[i], editingForm = !$(`[data-fe="${i}"]`)?.classList.contains('hidden');
+      const changed = (x.form || '') !== (c.form || '') || (x.key || '') !== (c.key || '') || String(x.tempo || '') !== String(c.tempo || '') || (x.memo || '') !== (c.memo || '');
+      if (!changed || editingForm) return;
+      Object.assign(c, x); drawForm(i); renderOne(i); updateMeta(i);
+      const b = $(`[data-blk="${i}"]`); if (b) { b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash'); }
+    });
+    const prev = cur.live; cur.live = n.live || null;
+    if (JSON.stringify(prev) !== JSON.stringify(cur.live)) updateLive(prev);
+  };
+  updateLive();
+
+  rerenderScores = () => (cur.items || []).forEach((it, i) => renderOne(i));
+  if ((cur.items || []).length) mountZoomBar();
+  rerenderScores();
+}
+
+/* 콘티 보기·PDF 공통: 표시 방식, 절 흐리게/숨기기 적용 */
+function setlistScoreArgs(song, it, forPdf) {
+  const st = Settings.get();
+  const mode = st.verseMode || 'dim';
+  const sung = sungFromForm(it.form);
+  let abc = forDisplay(song.abc, it.tempo || song.tempo), kept = null;
+  if (mode === 'hide') ({ abc, kept } = hideVerses(abc, song, sung));
+  return [abc, {
+    export: forPdf, transpose: semitones(song.key, it.key || song.key), sections: song.sections || [],
+    style: (forPdf ? st.markPdf : st.markScreen) || 'A',
+    sung: mode === 'dim' ? sung : null, kept, verseNums: st.verseNums !== false
+  }];
+}
+
+/* ---- 캔버스 그리기 도우미 (한글 폰트를 위해 PDF 텍스트 대신 이미지로 그림) ---- */
+const CF = '"Apple SD Gothic Neo","Pretendard","Noto Sans KR","Malgun Gothic",sans-serif';
+function rr(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+function layoutChips(ctx, labels, x0, maxW, size) {
+  ctx.font = `700 ${size}px ${CF}`;
+  const out = []; let x = x0, y = 0; const h = size * 1.75, gap = size * 0.45;
+  labels.forEach((l, i) => {
+    if (i > 0) { const w0 = size * 1.1; if (x + w0 > x0 + maxW) { x = x0; y += h + gap; } }
+    const w = ctx.measureText(l).width + size * 1.3;
+    if (x + w > x0 + maxW && x > x0) { x = x0; y += h + gap; }
+    out.push({ l, x, y, w, h, arrow: i > 0 });
+    x += w + size * 1.3;
+  });
+  return { chips: out, height: labels.length ? y + h : 0 };
+}
+function paintChips(ctx, lay, yOff, size) {
+  ctx.textBaseline = 'middle';
+  lay.chips.forEach(c => {
+    if (c.arrow) { ctx.fillStyle = '#94a3b8'; ctx.font = `700 ${size * 0.8}px ${CF}`; ctx.textAlign = 'center'; ctx.fillText('›', c.x - size * 0.65, yOff + c.y + c.h / 2); }
+    ctx.fillStyle = secColor(c.l); rr(ctx, c.x, yOff + c.y, c.w, c.h, c.h / 2); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.font = `700 ${size}px ${CF}`; ctx.textAlign = 'center'; ctx.fillText(c.l, c.x + c.w / 2, yOff + c.y + c.h / 2 + 1);
+  });
+  ctx.textAlign = 'left';
+}
+function drawSongHeader(no, song, it, W = 1600) {
+  const c = document.createElement('canvas'); const ctx = c.getContext('2d');
+  const key = it.key || song.key, bpm = it.tempo || song.tempo;
+  const lay = layoutChips(ctx, parseForm(it.form), 0, W, 30);
+  const memoH = it.memo ? 56 : 0;
+  c.width = W; c.height = 104 + (lay.height ? lay.height + 22 : 0) + memoH + 8;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  // 번호
+  ctx.fillStyle = '#1e293b'; ctx.beginPath(); ctx.arc(34, 44, 30, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.font = `800 32px ${CF}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(no), 34, 46);
+  // 키/템포 배지
+  const meta = [key ? 'Key ' + key : '', bpm ? '♩=' + bpm : ''].filter(Boolean).join('   ');
+  ctx.font = `800 34px ${CF}`; const mw = meta ? ctx.measureText(meta).width + 36 : 0;
+  if (meta) { ctx.fillStyle = '#f1f5f9'; rr(ctx, W - mw, 14, mw, 60, 14); ctx.fill(); ctx.fillStyle = '#0f172a'; ctx.textAlign = 'center'; ctx.fillText(meta, W - mw / 2, 46); }
+  // 제목
+  ctx.textAlign = 'left'; ctx.fillStyle = '#0f172a'; ctx.font = `800 50px ${CF}`;
+  let title = song.title || ''; const maxT = W - 90 - mw - 20;
+  while (ctx.measureText(title).width > maxT && title.length > 1) title = title.slice(0, -2) + '…';
+  ctx.fillText(title, 84, 42);
+  if (song.artist) { ctx.font = `500 24px ${CF}`; ctx.fillStyle = '#64748b'; ctx.fillText(song.artist, 86, 84); }
+  let y = 104;
+  if (lay.height) { paintChips(ctx, lay, y + 6, 30); y += lay.height + 22; }
+  if (it.memo) { ctx.fillStyle = '#fff7ed'; rr(ctx, 0, y, W, 46, 10); ctx.fill(); ctx.fillStyle = '#9a3412'; ctx.font = `600 24px ${CF}`; ctx.textBaseline = 'middle'; ctx.fillText('📝 ' + it.memo, 16, y + 24); }
+  return c;
+}
+function drawCover(sl, W = 1600) {
+  const items = (sl.items || []).map((it, i) => ({ it, i, song: Store.get('songs', it.songId) })).filter(x => x.song);
+  const c = document.createElement('canvas'); const ctx = c.getContext('2d');
+  const rows = items.map(x => ({ ...x, lay: layoutChips(ctx, parseForm(x.it.form), 760, W - 760, 24) }));
+  const memoLines = sl.memo ? sl.memo.split('\n').slice(0, 8) : [];
+  c.width = W; c.height = 220 + rows.reduce((a, r) => a + Math.max(70, r.lay.height + 34), 0) + (memoLines.length ? memoLines.length * 40 + 60 : 0) + 20;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.fillStyle = '#0f172a'; ctx.font = `800 64px ${CF}`; ctx.textBaseline = 'alphabetic'; ctx.fillText(sl.title || '콘티', 0, 76);
+  ctx.fillStyle = '#64748b'; ctx.font = `500 30px ${CF}`; ctx.fillText([sl.date, sl.leader ? '인도 ' + sl.leader : ''].filter(Boolean).join('  ·  '), 2, 128);
+  ctx.fillStyle = '#e11d48'; ctx.fillRect(0, 160, 120, 6);
+  let y = 200;
+  ctx.fillStyle = '#94a3b8'; ctx.font = `700 22px ${CF}`; ctx.fillText('곡', 70, y); ctx.fillText('키 · 템포', 560, y); ctx.fillText('송폼', 760, y);
+  y += 16;
+  rows.forEach(r => {
+    const h = Math.max(70, r.lay.height + 34);
+    ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+    const cy = y + 35;
+    ctx.fillStyle = '#1e293b'; ctx.beginPath(); ctx.arc(24, cy, 22, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.font = `800 24px ${CF}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(r.i + 1), 24, cy + 1);
+    ctx.textAlign = 'left'; ctx.fillStyle = '#0f172a'; ctx.font = `700 32px ${CF}`;
+    let t = r.song.title; while (ctx.measureText(t).width > 470 && t.length > 1) t = t.slice(0, -2) + '…';
+    ctx.fillText(t, 70, cy);
+    ctx.font = `700 26px ${CF}`; ctx.fillStyle = '#334155';
+    ctx.fillText([r.it.key || r.song.key, (r.it.tempo || r.song.tempo) ? '♩' + (r.it.tempo || r.song.tempo) : ''].filter(Boolean).join(' · '), 560, cy);
+    paintChips(ctx, r.lay, y + 17, 24);
+    y += h;
+  });
+  ctx.strokeStyle = '#e2e8f0'; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  if (memoLines.length) {
+    y += 50; ctx.fillStyle = '#9a3412'; ctx.font = `600 26px ${CF}`; ctx.textBaseline = 'alphabetic';
+    memoLines.forEach(l => { ctx.fillText(l, 0, y); y += 40; });
+  }
+  return c;
+}
+function svgToCanvas(svg, scale = 3) {
+  return new Promise((res, rej) => {
+    const r = svg.getBoundingClientRect();
+    const w = r.width || +svg.getAttribute('width'), h = r.height || +svg.getAttribute('height');
+    const cl = svg.cloneNode(true);
+    cl.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); cl.setAttribute('width', w); cl.setAttribute('height', h);
+    const str = new XMLSerializer().serializeToString(cl);
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas'); c.width = Math.round(w * scale); c.height = Math.round(h * scale);
+      const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height); res(c);
+    };
+    img.onerror = () => rej(new Error('악보 이미지 변환 실패'));
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(str);
+  });
+}
+async function exportPdf(sl, opts) {
+  const { jsPDF } = window.jspdf;
+  const pdf = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
+  const W = 210, H = 297, M = 12, CW = W - 2 * M;
+  let y = M, started = false;
+  const add = (c, wmm = CW) => {
+    const h = c.height * (wmm / c.width);
+    if (y + h > H - M && y > M + 1) { pdf.addPage(); y = M; }
+    pdf.addImage(c.toDataURL('image/jpeg', 0.9), 'JPEG', M, y, wmm, h, undefined, 'FAST');
+    y += h; started = true;
+  };
+  if (opts.cover) add(drawCover(sl));
+  const stage = $('#pdfStage');
+  const items = sl.items || [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i], song = Store.get('songs', it.songId); if (!song) continue;
+    if (started) { if (opts.newPage) { pdf.addPage(); y = M; } else y += 8; }
+    add(drawSongHeader(i + 1, song, it));
+    y += 2;
+    if (song.abc) {
+      stage.innerHTML = '<div></div>'; const el = stage.firstChild;
+      renderScore(el, ...setlistScoreArgs(song, it, true));
+      for (const svg of el.querySelectorAll('svg')) {
+        const c = await svgToCanvas(svg, 3);
+        if (c.height < 8) continue;
+        add(c, CW);
+      }
+    }
+  }
+  stage.innerHTML = '';
+  const n = pdf.getNumberOfPages();
+  for (let p = 1; p <= n; p++) { pdf.setPage(p); pdf.setFontSize(9); pdf.setTextColor(150); pdf.text(`${p} / ${n}`, W / 2, H - 5, { align: 'center' }); }
+  const name = `${sl.date || ''} ${sl.title || 'conti'}`.trim().replace(/[\\/:*?"<>|]/g, '');
+  pdf.save(name + '.pdf');
+}
+
+/* ===================== 로그인 · 팀 ===================== */
+const IN_APP = /KAKAOTALK|NAVER|Instagram|FBAN|FBAV|Line\/|DaumApps|everytimeApp/i.test(navigator.userAgent);
+const AUTH_ERR = {
+  'auth/invalid-credential': '이메일 또는 비밀번호가 맞지 않아요', 'auth/wrong-password': '비밀번호가 맞지 않아요',
+  'auth/user-not-found': '가입되지 않은 이메일이에요', 'auth/email-already-in-use': '이미 가입된 이메일이에요. 로그인을 눌러 주세요',
+  'auth/weak-password': '비밀번호는 6자 이상으로 해 주세요', 'auth/invalid-email': '이메일 형식이 맞지 않아요',
+  'auth/unauthorized-domain': '이 주소가 Firebase 로그인 허용 도메인에 없어요 (관리자 설정 필요)',
+  'auth/operation-not-allowed': 'Firebase에서 이 로그인 방식이 꺼져 있어요 (관리자 설정 필요)',
+  'auth/too-many-requests': '시도가 너무 많아요. 잠시 후 다시 해 주세요', 'auth/network-request-failed': '인터넷 연결을 확인해 주세요'
+};
+const authMsg = e => AUTH_ERR[e?.code] || (e?.message || '오류가 났어요');
+function pendingJoin() {
+  const q = new URLSearchParams(location.search).get('join');
+  if (q) {
+    try { sessionStorage.setItem('conti.join', q); } catch {}
+    Settings.set({ pendingJoin: q });
+    const u = new URL(location.href); u.searchParams.delete('join'); history.replaceState(null, '', u);
+  }
+  let v = null; try { v = sessionStorage.getItem('conti.join'); } catch {}
+  v = v || Settings.get().pendingJoin;
+  if (!v) return null;
+  const [tid, code] = String(v).split('.');
+  return tid && code ? { tid, code } : null;
+}
+function clearJoin() { try { sessionStorage.removeItem('conti.join'); } catch {} Settings.set({ pendingJoin: '' }); }
+const inviteLink = () => `${location.origin}${location.pathname}?join=${Store.team}.${Store.teamInfo?.inviteCode || ''}`;
+
+async function afterLogin() {
+  if (pendingJoin()) { go('join'); return; }
+  go('loading');
+  const teams = await Store.myTeams();
+  const order = [Settings.get().lastTeam, ...Object.keys(teams)].filter((x, i, a) => x && teams[x] !== undefined && a.indexOf(x) === i);
+  for (const tid of order) {
+    try { await Store.openTeam(tid); go('setlists'); return; }
+    catch (e) { console.warn(e); if (e.code === 'not-member' || e.code === 'permission-denied') await Store.forgetTeam(tid); }
+  }
+  Store.closeTeam(); Store.onChange(); go('noteam');
+}
+function viewLoading() { app.innerHTML = '<div class="empty"><div class="status-msg busy" style="justify-content:center">불러오는 중…</div></div>'; }
+
+function viewAuth() {
+  const j = pendingJoin();
+  let mode = 'login';
+  app.innerHTML = `<div class="authwrap"><div class="authcard">
+    <div style="text-align:center;font-size:40px">🎼</div>
+    <h2>찬양 콘티</h2>
+    <p class="sub">${j ? '초대 링크로 들어왔어요.<br>로그인하면 바로 팀에 참여해요.' : '팀의 콘티와 악보를 함께 보려면 로그인하세요.'}</p>
+    ${IN_APP ? `<div class="warnbox">카카오톡 등 앱 안의 브라우저에서는 구글 로그인이 막혀요. <b>크롬·사파리로 열어</b> 주세요.
+      ${/KAKAOTALK/i.test(navigator.userAgent) ? '<button class="btn sm block" id="openExt" style="margin-top:8px">크롬/사파리로 열기</button>' : '<br>오른쪽 위 메뉴 → "다른 브라우저로 열기"'}</div>` : ''}
+    <button class="btn block gbtn" id="gLogin"><b>G</b> Google로 계속하기</button>
+    <div class="or">또는 이메일</div>
+    <input type="text" id="aName" placeholder="이름 (예: 김인도)" class="hidden" autocomplete="name">
+    <input type="email" id="aEmail" placeholder="이메일" autocomplete="email">
+    <input type="password" id="aPw" placeholder="비밀번호 (6자 이상)" autocomplete="current-password">
+    <button class="btn pri block" id="eGo">로그인</button>
+    <div class="row" style="margin-top:8px"><button class="btn sm" id="eMode">처음이에요 · 가입하기</button><button class="btn sm" id="eReset">비밀번호 찾기</button></div>
+    <div class="status-msg" id="aMsg"></div>
+  </div></div>`;
+  const { Au, auth } = Store.fb, msg = t => { $('#aMsg').className = 'status-msg'; $('#aMsg').textContent = t; };
+  if ($('#openExt')) $('#openExt').onclick = () => { location.href = 'kakaotalk://web/openExternal?url=' + encodeURIComponent(location.href); };
+  $('#gLogin').onclick = async () => {
+    const pv = new Au.GoogleAuthProvider(); pv.setCustomParameters({ prompt: 'select_account' });
+    try { await Au.signInWithPopup(auth, pv); }
+    catch (e) {
+      if (['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment', 'auth/cancelled-popup-request'].includes(e.code)) { try { await Au.signInWithRedirect(auth, pv); } catch (e2) { msg('⚠️ ' + authMsg(e2)); } }
+      else if (e.code !== 'auth/popup-closed-by-user') msg('⚠️ ' + authMsg(e));
+    }
+  };
+  $('#eMode').onclick = () => {
+    mode = mode === 'login' ? 'signup' : 'login';
+    $('#aName').classList.toggle('hidden', mode === 'login');
+    $('#eGo').textContent = mode === 'login' ? '로그인' : '가입하고 시작';
+    $('#eMode').textContent = mode === 'login' ? '처음이에요 · 가입하기' : '이미 가입했어요 · 로그인';
+    $('#aPw').autocomplete = mode === 'login' ? 'current-password' : 'new-password';
+  };
+  $('#eGo').onclick = async () => {
+    const email = $('#aEmail').value.trim(), pw = $('#aPw').value, name = $('#aName').value.trim();
+    if (!email || !pw) { msg('이메일과 비밀번호를 입력하세요'); return; }
+    if (mode === 'signup' && !name) { msg('이름을 입력하세요 — 팀원에게 보이는 이름이에요'); $('#aName').focus(); return; }
+    $('#eGo').disabled = true;
+    try {
+      if (mode === 'login') await Au.signInWithEmailAndPassword(auth, email, pw);
+      else { const c = await Au.createUserWithEmailAndPassword(auth, email, pw); await Au.updateProfile(c.user, { displayName: name }); Store.user = c.user; }
+    } catch (e) { msg('⚠️ ' + authMsg(e)); }
+    finally { $('#eGo').disabled = false; }
+  };
+  $('#aPw').onkeydown = e => { if (e.key === 'Enter') $('#eGo').click(); };
+  $('#eReset').onclick = async () => {
+    const email = $('#aEmail').value.trim(); if (!email) { msg('위에 이메일을 먼저 입력하세요'); return; }
+    try { await Au.sendPasswordResetEmail(auth, email); msg('비밀번호 재설정 메일을 보냈어요. 메일함을 확인하세요.'); } catch (e) { msg('⚠️ ' + authMsg(e)); }
+  };
+}
+
+async function viewJoin() {
+  const j = pendingJoin(); if (!j) { afterLogin(); return; }
+  app.innerHTML = '<div class="empty"><div class="status-msg busy">초대 확인 중…</div></div>';
+  const { F, db } = Store.fb;
+  let team = null; try { const d = await F.getDoc(F.doc(db, 'teams', j.tid)); team = d.exists() ? d.data() : null; } catch {}
+  const bad = !team ? '초대 링크가 올바르지 않거나 팀이 없어졌어요.' : team.inviteCode !== j.code ? '만료된 초대 링크예요. 인도자에게 새 링크를 받아 주세요.' : '';
+  app.innerHTML = `<div class="authwrap"><div class="authcard">
+    <div style="text-align:center;font-size:40px">${bad ? '⚠️' : '🙌'}</div>
+    <h2>${bad ? '참여할 수 없어요' : `「${esc(team.name)}」 팀 초대`}</h2>
+    <p class="sub">${bad || '참여하면 팀의 콘티와 악보를 볼 수 있어요.<br>편집 권한은 인도자가 정해요.'}</p>
+    ${bad ? '' : `<label>팀에서 보일 내 이름<input type="text" id="jName" value="${esc(Store.user.displayName || '')}" placeholder="예: 김건반"></label>
+      <button class="btn pri block" id="jGo">팀 참여하기</button>`}
+    <button class="btn block" id="jNo" style="margin-top:8px">${bad ? '확인' : '나중에'}</button>
+    <div class="status-msg" id="jMsg"></div>
+  </div></div>`;
+  $('#jNo').onclick = () => { clearJoin(); afterLogin(); };
+  if (!bad) $('#jGo').onclick = async () => {
+    const name = $('#jName').value.trim(); if (!name) { $('#jName').focus(); return; }
+    $('#jGo').disabled = true;
+    try { await Store.joinTeam(j.tid, j.code, name, team.name); clearJoin(); Settings.set({ lastTeam: j.tid }); toast(`「${team.name}」 팀에 참여했어요`); afterLogin(); }
+    catch (e) { $('#jMsg').textContent = '⚠️ 참여하지 못했어요: ' + (e.code || e.message); $('#jGo').disabled = false; }
+  };
+}
+
+function viewNoTeam() {
+  const u = Store.user;
+  app.innerHTML = `
+    <div class="card"><h3>👋 ${esc(u?.displayName || u?.email || '')}님, 환영해요</h3>
+      <p class="hint" style="margin:0">아직 속한 팀이 없어요. 인도자라면 팀을 만들고, 팀원이라면 인도자에게 받은 초대 링크를 여세요.</p></div>
+    <div class="card"><h3>인도자: 새 팀 만들기</h3>
+      <label>팀 이름<input type="text" id="tName" placeholder="예: 청년부 찬양팀"></label>
+      <label>내 이름<input type="text" id="tMe" value="${esc(u?.displayName || '')}" placeholder="예: 김인도"></label>
+      <button class="btn pri block" id="tGo">팀 만들기</button></div>
+    <div class="card"><h3>팀원: 초대 링크로 참여</h3>
+      <input type="text" id="jLink" placeholder="받은 초대 링크를 붙여넣기">
+      <button class="btn block" id="jGo2" style="margin-top:8px">참여하기</button></div>
+    <button class="btn block" id="lo">로그아웃</button>`;
+  $('#tGo').onclick = async () => {
+    const n = $('#tName').value.trim(), me = $('#tMe').value.trim();
+    if (!n || !me) { toast('팀 이름과 내 이름을 입력하세요'); return; }
+    $('#tGo').disabled = true;
+    try { const tid = await Store.createTeam(n, me); Settings.set({ lastTeam: tid }); toast('팀을 만들었어요 — 설정에서 초대 링크를 보내세요', 3500); afterLogin(); }
+    catch (e) { toast('만들지 못했어요: ' + (e.code || e.message)); $('#tGo').disabled = false; }
+  };
+  $('#jGo2').onclick = () => {
+    const m = $('#jLink').value.match(/join=([\w-]+\.[\w-]+)/); if (!m) { toast('초대 링크 형식이 아니에요'); return; }
+    try { sessionStorage.setItem('conti.join', m[1]); } catch {} Settings.set({ pendingJoin: m[1] }); go('join');
+  };
+  $('#lo').onclick = () => Store.fb.Au.signOut(Store.fb.auth);
+}
+
+function teamCards() {
+  if (Store.mode !== 'online' || !Store.team) return '';
+  const me = Store.user, ti = Store.teamInfo || {}, lead = canManage();
+  const members = Store.members.slice().sort((a, b) => ['leader', 'keys', 'member'].indexOf(a.role) - ['leader', 'keys', 'member'].indexOf(b.role) || (a.name || '').localeCompare(b.name || '', 'ko'));
+  return `
+    <div class="card"><h3>팀 · ${esc(ti.name || '')}</h3>
+      <p class="hint">내 역할: <b>${ROLE_NAME[Store.role] || '-'}</b> · ${esc(me?.email || '')}</p>
+      ${lead ? `<div class="row"><input type="text" id="tRename" value="${esc(ti.name || '')}"><button class="btn sm" id="tRenameGo" style="flex:none">이름 변경</button></div>` : ''}
+      <div class="row" style="margin-top:8px"><select id="tSwitch"><option value="">다른 팀으로 이동…</option></select><button class="btn sm" id="tNew" style="flex:none">새 팀</button></div>
+      <div class="row" style="margin-top:8px"><button class="btn sm" id="lo">로그아웃</button><button class="btn sm danger" id="tLeave">팀 나가기</button></div>
+    </div>
+    ${lead ? `<div class="card"><h3>팀원 초대</h3>
+      <p class="hint">이 링크를 받은 사람은 로그인만 하면 <b>팀원(보기)</b>으로 참여해요. 역할은 아래에서 바꿔 주세요.</p>
+      <div class="row"><input type="text" readonly id="invLink" value="${esc(inviteLink())}"><button class="btn sm pri" id="invShare" style="flex:none">보내기</button></div>
+      <button class="btn sm" id="invNew" style="margin-top:8px">새 링크 만들기 (이전 링크는 막힘)</button></div>` : ''}
+    <div class="card"><h3>팀원 ${members.length}명</h3>
+      <p class="hint">인도자: 모든 권한·팀원 관리 · 메인건반: 곡·콘티 편집과 라이브 진행 · 팀원: 보기</p>
+      ${members.map(m => `<div class="mrow"><div class="nm"><b>${esc(m.name || '(이름 없음)')}</b>${m.uid === me?.uid ? ' (나)' : ''}<small>${esc(m.email || '')}</small></div>
+        ${lead && m.uid !== me?.uid ? `<select data-role="${m.uid}">${['leader', 'keys', 'member'].map(r => `<option value="${r}" ${m.role === r ? 'selected' : ''}>${ROLE_NAME[r]}</option>`).join('')}</select>
+          <button class="btn sm danger" data-kick="${m.uid}" aria-label="내보내기">✕</button>` : `<span class="rolechip">${ROLE_NAME[m.role] || ''}</span>`}</div>`).join('')}
+    </div>`;
+}
+function bindTeamCards() {
+  if (Store.mode !== 'online' || !Store.team) return;
+  const { F, Au, auth } = Store.fb;
+  const leaders = Store.members.filter(m => m.role === 'leader').length;
+  $('#lo').onclick = async () => { if (!confirm('로그아웃할까요?')) return; Store.closeTeam(); await Au.signOut(auth); };
+  Store.myTeams().then(t => {
+    const sel = $('#tSwitch'); if (!sel) return;
+    Object.entries(t).filter(([id]) => id !== Store.team).forEach(([id, n]) => sel.insertAdjacentHTML('beforeend', `<option value="${esc(id)}">${esc(n)}</option>`));
+    if (sel.options.length === 1) sel.options[0].textContent = '다른 팀 없음';
+  });
+  $('#tSwitch').onchange = async e => { if (!e.target.value) return; Settings.set({ lastTeam: e.target.value }); go('loading'); try { await Store.openTeam(e.target.value); go('setlists'); } catch { afterLogin(); } };
+  $('#tNew').onclick = () => go('noteam');
+  $('#tLeave').onclick = async () => {
+    if (Store.role === 'leader' && leaders <= 1 && Store.members.length > 1) { toast('다른 인도자를 먼저 지정해야 나갈 수 있어요'); return; }
+    if (!confirm(`「${Store.teamInfo?.name}」 팀에서 나갈까요?`)) return;
+    const tid = Store.team; await F.deleteDoc(Store.teamDoc('members', Store.user.uid)).catch(() => {});
+    await Store.forgetTeam(tid); Store.closeTeam(); afterLogin();
+  };
+  if ($('#tRenameGo')) $('#tRenameGo').onclick = () => { const n = $('#tRename').value.trim(); if (n) F.updateDoc(Store.teamDoc(), { name: n }).then(() => toast('팀 이름을 바꿨어요')).catch(e => toast(e.code)); };
+  if ($('#invShare')) $('#invShare').onclick = async () => {
+    const url = inviteLink(), text = `「${Store.teamInfo?.name}」 찬양 콘티 팀에 초대합니다`;
+    if (navigator.share) { try { await navigator.share({ title: '찬양 콘티 초대', text, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    textSheet('초대 링크', '아래 링크를 복사해서 팀원에게 보내세요.', url, null);
+  };
+  if ($('#invNew')) $('#invNew').onclick = () => { if (confirm('새 링크를 만들면 이전 초대 링크로는 참여할 수 없어요. 계속할까요?')) F.updateDoc(Store.teamDoc(), { inviteCode: randCode() }).then(() => toast('새 초대 링크를 만들었어요')); };
+  $$('[data-role]').forEach(sel => sel.onchange = () => {
+    const m = Store.members.find(x => x.uid === sel.dataset.role);
+    F.updateDoc(Store.teamDoc('members', sel.dataset.role), { role: sel.value }).then(() => toast(`${m?.name || ''}님 → ${ROLE_NAME[sel.value]}`)).catch(e => toast(e.code));
+  });
+  $$('[data-kick]').forEach(b => b.onclick = () => {
+    const m = Store.members.find(x => x.uid === b.dataset.kick);
+    if (confirm(`${m?.name || '이 팀원'}님을 팀에서 내보낼까요?`)) F.deleteDoc(Store.teamDoc('members', b.dataset.kick)).catch(e => toast(e.code));
+  });
+}
+
+/* 글자 복사/붙여넣기 창 (onOk 없으면 복사용) */
+function textSheet(title, hint, text, onOk) {
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div class="sheet"><div class="bar" style="margin:0"><b>${esc(title)}</b><div class="sp"></div><button class="btn sm" data-x>닫기</button></div>
+    <p class="hint" style="margin:8px 0">${esc(hint)}</p>
+    <textarea class="code" style="min-height:180px;flex:1" spellcheck="false" ${onOk ? 'placeholder="여기에 붙여넣기"' : 'readonly'}>${esc(text)}</textarea>
+    <button class="btn pri block" data-ok style="margin-top:10px">${onOk ? '가져오기' : '전체 복사'}</button></div>`;
+  document.body.appendChild(m);
+  const ta = m.querySelector('textarea'), close = () => m.remove();
+  m.onclick = e => { if (e.target === m || e.target.hasAttribute('data-x')) close(); };
+  m.querySelector('[data-ok]').onclick = async () => {
+    if (onOk) { if (onOk(ta.value)) close(); return; }
+    let ok = false;
+    try { await navigator.clipboard.writeText(ta.value); ok = true; } catch {}
+    if (!ok) { ta.removeAttribute('readonly'); ta.focus(); ta.select(); ta.setSelectionRange(0, ta.value.length); try { ok = document.execCommand('copy'); } catch {} ta.setAttribute('readonly', ''); }
+    toast(ok ? '복사했어요 — 안전한 곳에 붙여넣어 두세요' : '자동 복사가 막혀 있어요. 글자를 길게 눌러 전체 선택 후 복사하세요', 3500);
+  };
+  if (!onOk) { ta.focus(); ta.select(); }
+}
+
+/* ---------- 설정 ---------- */
+function markOpts(sel) {
+  return [['A', 'A. 상단 컬러 라인'], ['B', 'B. 리허설 마크 박스'], ['C', 'C. 왼쪽 여백 태그'], ['D', 'D. 시작 마디선 강조'], ['highlight', '배경 하이라이트']]
+    .map(([v, t]) => `<option value="${v}" ${v === sel ? 'selected' : ''}>${t}</option>`).join('');
+}
+function viewSettings() {
+  const s = Settings.get();
+  const link = location.origin + location.pathname + '?team=' + encodeURIComponent(Store.team);
+  const local = Store.mode !== 'online';
+  app.innerHTML = `${teamCards()}
+    <div class="card ${local ? '' : 'hidden'}">
+      <h3>팀 / 공유 (이 기기 모드)</h3>
+      <p class="hint">같은 팀 코드를 쓰는 사람끼리 콘티와 곡이 실시간으로 공유됩니다.</p>
+      <label>팀 코드<input type="text" id="team" value="${esc(Store.team)}"></label>
+      <div class="row"><input type="text" readonly value="${esc(link)}" id="link"><button class="btn sm" id="copy" style="flex:none">링크 복사</button></div>
+      <p class="hint" style="margin-top:8px">현재: <b>${Store.mode === 'online' ? '온라인(Firebase) 연결됨' : '이 기기에만 저장 중'}</b></p>
+    </div>
+    <div class="card">
+      <h3>AI 악보 인식</h3>
+      <p class="hint">악보 이미지 인식에 사용할 AI 키입니다. 키는 <b>이 기기에만</b> 저장되고 서버에 올라가지 않습니다.</p>
+      <label>제공자<select id="aiProvider">
+        <option value="anthropic" ${s.aiProvider !== 'gemini' ? 'selected' : ''}>Anthropic Claude</option>
+        <option value="gemini" ${s.aiProvider === 'gemini' ? 'selected' : ''}>Google Gemini</option></select></label>
+      <label>API 키<input type="password" id="aiKey" value="${esc(s.aiKey || '')}" autocomplete="off"></label>
+      <label>모델 (비우면 기본값)<input type="text" id="aiModel" value="${esc(s.aiModel || '')}" placeholder="claude-sonnet-5-5 / gemini-2.5-flash"></label>
+    </div>
+    <div class="card">
+      <h3>악보 보기</h3>
+      <label>한 줄 마디 수 (PDF 기준, 0 = 원본 줄바꿈)<input type="number" id="perLine" min="0" max="8" value="${esc(s.perLine ?? 4)}"></label>
+      <div class="row">
+        <label>콘티 화면 구간 표시<select id="markScreen">${markOpts(s.markScreen || 'A')}</select></label>
+        <label>PDF 구간 표시<select id="markPdf">${markOpts(s.markPdf || 'A')}</select></label>
+      </div>
+      <label>안 부르는 절 가사<select id="verseMode">
+        <option value="show" ${s.verseMode === 'show' ? 'selected' : ''}>그대로 보기</option>
+        <option value="dim" ${!s.verseMode || s.verseMode === 'dim' ? 'selected' : ''}>흐리게</option>
+        <option value="hide" ${s.verseMode === 'hide' ? 'selected' : ''}>숨기기 (악보가 짧아짐)</option></select></label>
+      <label class="check"><input type="checkbox" id="verseNums" ${s.verseNums !== false ? 'checked' : ''}> 가사 줄 앞에 절 번호(1. 2. …) 표시</label>
+      <p class="hint" style="margin-top:8px">송폼에 V1 V3처럼 적으면 그 곡은 1·3절을 부르는 것으로 봅니다. 곡 편집 화면은 항상 배경 하이라이트로 보여요.</p>
+    </div>
+    <div class="card ${local ? '' : 'hidden'}">
+      <h3>Firebase 연결</h3>
+      <p class="hint">파일 안의 FIREBASE_CONFIG에 넣어 배포하는 것을 권장합니다. 여기 붙여넣으면 이 기기에서만 적용됩니다.</p>
+      <textarea class="code" id="fbcfg" style="min-height:120px" placeholder='{ "apiKey": "...", "authDomain": "...", "projectId": "...", "appId": "..." }'>${esc(s.firebaseConfig || '')}</textarea>
+    </div>
+    <button class="btn pri block" id="saveSet">설정 저장</button>
+    <div class="card ed" style="margin-top:12px">
+      <h3>백업</h3>
+      <p class="hint">곡 ${Store.data.songs.length}개 · 콘티 ${Store.data.setlists.length}개. 파일 저장이 안 되는 환경(앱 미리보기 등)에서는 <b>복사</b>로 옮기세요.</p>
+      <div class="row"><button class="btn pri" id="copyBk">백업 복사</button><button class="btn" id="pasteBk">붙여넣어 가져오기</button></div>
+      <div class="row" style="margin-top:8px"><button class="btn" id="exp">JSON 파일 저장</button><label class="btn" style="margin:0;color:inherit;font-size:15px">JSON 파일 열기<input type="file" id="imp" accept="application/json,.json,text/plain" hidden></label></div>
+    </div>`;
+  bindTeamCards();
+  $('#copy').onclick = async () => { try { await navigator.clipboard.writeText($('#link').value); toast('복사했습니다'); } catch { $('#link').select(); } };
+  $('#saveSet').onclick = async () => {
+    const cfg = $('#fbcfg').value.trim();
+    if (cfg) { try { parseConfig(cfg); } catch { toast('Firebase 설정 형식이 올바르지 않습니다'); return; } }
+    const prevCfg = Settings.get().firebaseConfig || '', prevTeam = Settings.get().team || DEFAULT_TEAM;
+    Settings.set({ team: $('#team').value.trim() || DEFAULT_TEAM, aiProvider: $('#aiProvider').value, aiKey: $('#aiKey').value.trim(),
+                   aiModel: $('#aiModel').value.trim(), markScreen: $('#markScreen').value, markPdf: $('#markPdf').value,
+                   verseMode: $('#verseMode').value, verseNums: $('#verseNums').checked, perLine: Math.max(0, Math.min(8, +$('#perLine').value || 0)), firebaseConfig: cfg });
+    const u = new URL(location.href); u.searchParams.delete('team'); history.replaceState(null, '', u);
+    if (cfg !== prevCfg || (local && ($('#team').value.trim() || DEFAULT_TEAM) !== prevTeam)) location.reload();
+    else { toast('설정을 저장했어요'); render(); }
+  };
+  $('#exp').onclick = () => {
+    const blob = new Blob([JSON.stringify({ team: Store.team, songs: Store.data.songs, setlists: Store.data.setlists }, null, 1)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `conti-backup-${Store.team}-${today()}.json`; a.click();
+  };
+  const importJson = txt => {
+    let j; try { j = JSON.parse(String(txt).trim().replace(/^[^{]*/, '')); } catch { toast('백업 내용을 읽을 수 없습니다. 전체를 빠짐없이 붙여넣었는지 확인하세요.'); return false; }
+    if (!Array.isArray(j.songs) && !Array.isArray(j.setlists)) { toast('찬양 콘티 백업이 아닙니다'); return false; }
+    if (!confirm(`곡 ${j.songs?.length || 0}개, 콘티 ${j.setlists?.length || 0}개를 가져올까요? (같은 항목은 덮어씀)`)) return false;
+    (j.songs || []).forEach(x => Store.save('songs', x)); (j.setlists || []).forEach(x => Store.save('setlists', x));
+    toast('가져오기 완료'); return true;
+  };
+  const backupText = () => JSON.stringify({ app: 'conti', team: Store.team, at: new Date().toISOString(), songs: Store.data.songs, setlists: Store.data.setlists });
+  $('#copyBk').onclick = () => textSheet('백업 복사', '아래 내용 전체가 백업이에요. 복사해서 카카오톡 나에게 보내기나 메모장에 보관하세요.', backupText(), null);
+  $('#pasteBk').onclick = () => textSheet('붙여넣어 가져오기', '복사해 둔 백업 내용을 아래에 붙여넣고 [가져오기]를 누르세요.', '', importJson);
+  $('#imp').onchange = async e => { const f = e.target.files[0]; if (f) importJson(await f.text()); };
+}
+
+/* ===================== 시작 ===================== */
+window.addEventListener('resize', debounce(() => rerenderScores && rerenderScores(), 300));
+(async () => {
+  if (!window.ABCJS) { app.innerHTML = '<div class="empty">악보 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인하세요.</div>'; return; }
+  go('loading');
+  await Store.init();
+  if (Store.mode !== 'online') { Store.onChange(); go('setlists'); return; }
+  pendingJoin(); // 초대 링크를 로그인 전에 기억
+  const { Au, auth } = Store.fb;
+  try { await Au.getRedirectResult(auth); } catch (e) { toast(authMsg(e), 4000); }
+  let lastUid = undefined;
+  Au.onAuthStateChanged(auth, async user => {
+    if ((user?.uid || null) === lastUid) return; lastUid = user?.uid || null;
+    Store.user = user; Store.closeTeam(); Store.onChange();
+    if (!user) { go('auth'); return; }
+    await afterLogin();
+  });
+})();
+</script>
+</body>
+</html>
