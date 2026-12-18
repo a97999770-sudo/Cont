@@ -648,8 +648,9 @@ const Store = {
       }))
     ]);
     // 팀 공유 메모 (규칙이 아직 없으면 조용히 건너뜀 — 팀 열기를 막지 않음)
-    this.unsubs.push(F.onSnapshot(F.collection(db, 'teams', tid, 'ink'), snap => { this.data.ink = snap.docs.map(d => ({ ...d.data(), id: d.id })); this.onChange('ink'); },
-      e => { console.warn('ink', e); this.inkDenied = true; }));
+    const inkSub = () => this.unsubs.push(F.onSnapshot(F.collection(db, 'teams', tid, 'ink'), snap => { this.inkDenied = false; this.data.ink = snap.docs.map(d => ({ ...d.data(), id: d.id })); this.onChange('ink'); },
+      e => { console.warn('ink', e); this.inkDenied = true; setTimeout(() => { if (this.team === tid) inkSub(); }, 30e3); })); // 규칙을 나중에 게시해도 30초 뒤 자동 재연결
+    inkSub();
     if (this.rt) {
       const { D } = this.rt;
       this.unsubs.push(D.onValue(this.rtRef(`live/${tid}`), snap => { this.liveMap = snap.val() || {}; this.onChange('live'); }, e => console.warn('live', e)));
@@ -720,7 +721,8 @@ const Store = {
     if (!obj.id) { obj.id = uid(); obj.createdAt = Date.now(); }
     if (this.mode === 'online') {
       const { F } = this.fb; const { id, ...rest } = obj;
-      F.setDoc(this.teamDoc(c, id), rest).catch(e => toast('저장 실패: ' + (e.code === 'permission-denied' ? '편집 권한이 없어요' : e.code)));
+      const fail = e => toast('저장 실패: ' + (e.code === 'permission-denied' ? '편집 권한이 없어요' : e.code || e.message), 4000);
+      try { F.setDoc(this.teamDoc(c, id), rest).catch(fail); } catch (e) { console.error(e); fail(e); }
     } else {
       const arr = this.data[c]; const i = arr.findIndex(x => x.id === obj.id);
       if (i >= 0) arr[i] = obj; else arr.push(obj);
@@ -2952,7 +2954,7 @@ const InkStore = {
   docId: (songId, slId) => slId ? `${songId}__${slId}` : songId,
   get(layer, id) { return layer === 'mine' ? (this.mine()[id] || []) : (Store.get('ink', id)?.items || []); },
   set(layer, id, items, meta) {
-    items = items.filter(Boolean);
+    items = inkFlat(items.filter(Boolean));
     if (layer === 'mine') {
       const m = this.mine(); if (items.length) m[id] = items; else delete m[id];
       try { localStorage.setItem(this.key(), JSON.stringify(m)); } catch { toast('기기 저장 공간이 부족해요'); }
@@ -2963,8 +2965,10 @@ const InkStore = {
     if (k >= 0) arr[k] = { ...arr[k], items }; else arr.push(doc);
     clearTimeout((this._t = this._t || {})[id]);
     this._t[id] = setTimeout(() => {
-      if (!items.length && Store.mode === 'online') Store.remove('ink', id);
-      else Store.save('ink', doc);
+      try {
+        if (!items.length && Store.mode === 'online') Store.remove('ink', id);
+        else Store.save('ink', doc);
+      } catch (e) { console.error(e); toast('공유 메모 저장 실패: ' + (e.code || e.message), 4000); }
     }, 500);
   },
   /* 이 곡에 보여 줄 모든 필기: [{layer, id, item}] */
@@ -3013,6 +3017,9 @@ function anchorAt(geo, svg, x, y) {
   return { m: m.key, fx: r3((x - m.x1) / Math.max(1, m.x2 - m.x1)), fy: r3((y - m.top) / m.sp), g: m };
 }
 const r3 = v => Math.round(v * 1000) / 1000;
+/* 획 좌표는 [x,y,x,y…] 한 줄로 저장 (Firestore는 배열 안의 배열을 못 씀). 예전 [[x,y]…] 형식도 읽음 */
+function inkPairs(p) { if (!p?.length) return []; if (Array.isArray(p[0])) return p; const o = []; for (let i = 0; i + 1 < p.length; i += 2) o.push([p[i], p[i + 1]]); return o; }
+function inkFlat(items) { return (items || []).map(it => it.t === 'g' ? { ...it, s: it.s.map(st => ({ ...st, p: Array.isArray(st.p?.[0]) ? st.p.flat() : st.p })) } : it); }
 function posOf(geo, a) { const m = a && geo.byKey[a.m]; return m ? { x: m.x1 + a.fx * (m.x2 - m.x1), y: m.top + a.fy * m.sp, m } : null; }
 
 /* 필기 그리기 (악보 SVG 안에 같은 좌표로) */
@@ -3035,7 +3042,7 @@ function inkPaint(el, geo, entries, opt = {}) {
     if (item.t === 'g') {
       const P = posOf(geo, item); if (!P) return;
       const svg = P.m.svg, s = P.m.sp, k = px(svg);
-      const strokes = item.s.map(st => ({ st, pts: st.p.map(([dx, dy]) => [P.x + dx * s, P.y + dy * s]) }));
+      const strokes = item.s.map(st => ({ st, pts: inkPairs(st.p).map(([dx, dy]) => [P.x + dx * s, P.y + dy * s]) }));
       let xmax = -Infinity, xmin = Infinity; strokes.forEach(o => o.pts.forEach(([x]) => { xmax = Math.max(xmax, x); xmin = Math.min(xmin, x); }));
       let shift = 0; if (xmax > P.m.lx2) shift = Math.max(P.m.lx1 - xmin, P.m.lx2 - xmax); // 줄 끝을 넘으면 왼쪽으로 당김
       const abs = [];
@@ -3172,7 +3179,7 @@ function inkStroke(C, svg, pts, tool) {
     if (P && P.m.svg === svg) {
       const near = pts.some(([x, y]) => Math.abs(x - L.x) < P.m.sp * 6 + (L.w || 0) && Math.abs(y - L.y) < P.m.sp * 5);
       if (near) {
-        const s = P.m.sp, ng = { ...g, s: [...g.s, { ...st, p: pts.map(([x, y]) => [r3((x - P.x) / s), r3((y - P.y) / s)]) }] };
+        const s = P.m.sp, ng = { ...g, s: [...g.s, { ...st, p: pts.flatMap(([x, y]) => [r3((x - P.x) / s), r3((y - P.y) / s)]) }] };
         inkUndo.push({ ...T, before: items });
         InkStore.set(T.layer, T.id, items.map(x => x.id === g.id ? ng : x), T.meta);
         inkLast = { ...L, at: now, x: pts[pts.length - 1][0], y: pts[pts.length - 1][1] };
@@ -3181,7 +3188,7 @@ function inkStroke(C, svg, pts, tool) {
     }
   }
   const s = a.g.sp, P = posOf(C.geo, a);
-  const item = { t: 'g', m: a.m, fx: a.fx, fy: a.fy, s: [{ ...st, p: pts.map(([x, y]) => [r3((x - P.x) / s), r3((y - P.y) / s)]) }] };
+  const item = { t: 'g', m: a.m, fx: a.fx, fy: a.fy, s: [{ ...st, p: pts.flatMap(([x, y]) => [r3((x - P.x) / s), r3((y - P.y) / s)]) }] };
   inkAdd(C, item);
   inkLast = { ...T, el: C.el, itemId: item.id, at: now, x: pts[pts.length - 1][0], y: pts[pts.length - 1][1] };
 }
