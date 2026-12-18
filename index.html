@@ -12,12 +12,12 @@
   [배포 순서]
   1) Firebase 콘솔(console.firebase.google.com) → 프로젝트 만들기 → 웹 앱(</>) 추가 → firebaseConfig 복사
   2) 아래 <script> 맨 위 FIREBASE_CONFIG 에 붙여넣기
-  3) Authentication → 시작하기 → 로그인 방법: "Google", "이메일/비밀번호" 사용 설정
+  3) Authentication → 시작하기 → 로그인 방법: 「익명」 사용 설정 (계정 없이 코드로 연결)
   4) Firestore Database → 데이터베이스 만들기(서울 asia-northeast3 권장) → 규칙 탭에
      함께 드린 firestore.rules 내용을 붙여넣고 [게시]
   5) 이 파일을 index.html 로 호스팅에 올리기 (Firebase Hosting / GitHub Pages / Netlify 등)
-  6) Firebase 호스팅이 아니면: Authentication → 설정 → 승인된 도메인에 내 사이트 주소 추가
-  7) 배포한 주소로 접속 → 가입 → 팀 만들기 → 설정 → 팀원 초대 링크 보내기
+  6) 배포한 주소로 접속 → 팀 만들기 → 설정 → 공유 코드 보내기
+     (팀 코드 = 팀원·보기, 편집 코드 = 메인건반, 인도자 코드 = 인도자 추가·기기 변경용)
 
   역할: 인도자(모든 권한·팀원 관리) / 메인건반(곡·콘티 편집, 라이브 진행) / 팀원(보기)
   데이터: teams/{팀}/members·songs·setlists, users/{uid}
@@ -277,6 +277,10 @@ function teamCode() {
 const ROLE_NAME = { leader: '인도자', keys: '메인건반', member: '팀원' };
 const canEdit = () => Store.mode === 'local' || Store.role === 'leader' || Store.role === 'keys';
 const canManage = () => Store.mode === 'local' || Store.role === 'leader';
+const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function newCode(n) { const r = crypto.getRandomValues(new Uint8Array(n)); return [...r].map(x => CODE_ABC[x % CODE_ABC.length]).join(''); }
+const normCode = c => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const fmtCode = c => c ? (c.length > 6 ? c.replace(/(.{4})(?=.)/g, '$1-') : c.replace(/(.{3})(?=.)/, '$1-')) : '';
 function randCode(n = 10) { const a = 'abcdefghjkmnpqrstuvwxyz23456789'; const r = crypto.getRandomValues(new Uint8Array(n)); return [...r].map(x => a[x % a.length]).join(''); }
 
 const Store = {
@@ -354,19 +358,48 @@ const Store = {
     const { F, db } = this.fb;
     await F.setDoc(F.doc(db, 'users', this.user.uid), { teams: { [tid]: F.deleteField() } }, { merge: true }).catch(() => {});
   },
+  /* 코드: codes/{코드} = { tid, role } — 팀 코드(팀원) 6자리 · 편집 코드(메인건반) 8자리 · 인도자 코드 10자리 */
   async createTeam(name, myName) {
-    const { F, db } = this.fb, u = this.user, tid = uid();
-    await F.setDoc(F.doc(db, 'teams', tid), { name, owner: u.uid, inviteCode: randCode(), createdAt: Date.now() });
-    await F.setDoc(F.doc(db, 'teams', tid, 'members', u.uid), { role: 'leader', name: myName, email: u.email || '', joinedAt: Date.now() });
-    await F.setDoc(F.doc(db, 'users', u.uid), { teams: { [tid]: name } }, { merge: true });
+    const { F, db } = this.fb, me = this.user.uid, tid = uid();
+    const codes = { member: newCode(6), keys: newCode(8), leader: newCode(10) };
+    await F.setDoc(F.doc(db, 'teams', tid), { name, owner: me, joinCode: codes.member, createdAt: Date.now() });
+    await F.setDoc(F.doc(db, 'teams', tid, 'members', me), { role: 'leader', name: myName, joinedAt: Date.now() });
+    await F.setDoc(F.doc(db, 'teams', tid, 'secret', 'codes'), codes);
+    for (const [role, c] of Object.entries(codes)) await F.setDoc(F.doc(db, 'codes', c), { tid, role });
+    await F.setDoc(F.doc(db, 'users', me), { teams: { [tid]: name } }, { merge: true });
     return tid;
   },
-  async joinTeam(tid, code, myName, teamName) {
-    const { F, db } = this.fb, u = this.user;
-    const ref = F.doc(db, 'teams', tid, 'members', u.uid);
+  async codeInfo(code) {
+    const { F, db } = this.fb;
+    const c = await F.getDoc(F.doc(db, 'codes', code)).catch(() => null);
+    if (!c || !c.exists()) return null;
+    const { tid, role } = c.data();
+    const t = await F.getDoc(F.doc(db, 'teams', tid)).catch(() => null);
+    return t && t.exists() ? { tid, role, team: t.data() } : null;
+  },
+  async joinByCode(code, info, myName) {
+    const { F, db } = this.fb, me = this.user.uid;
+    const ref = F.doc(db, 'teams', info.tid, 'members', me);
     const ex = await F.getDoc(ref).catch(() => null);
-    if (!ex || !ex.exists()) await F.setDoc(ref, { role: 'member', name: myName, email: u.email || '', invite: code, joinedAt: Date.now() });
-    await F.setDoc(F.doc(db, 'users', u.uid), { teams: { [tid]: teamName } }, { merge: true });
+    const cur = ex && ex.exists() ? ex.data() : null;
+    const rank = { member: 0, keys: 1, leader: 2 };
+    // 이미 팀에 있으면 더 높은 역할일 때만 올림 (이름은 갱신)
+    const role = cur && rank[cur.role] >= rank[info.role] ? cur.role : info.role;
+    if (cur && role === cur.role) await F.updateDoc(ref, { name: myName });
+    else await F.setDoc(ref, { role, name: myName, code, joinedAt: cur?.joinedAt || Date.now() });
+    await F.setDoc(F.doc(db, 'users', me), { teams: { [info.tid]: info.team.name } }, { merge: true });
+    return role;
+  },
+  async regenCode(role) {
+    const { F, db } = this.fb, tid = this.team;
+    const sref = F.doc(db, 'teams', tid, 'secret', 'codes');
+    const old = (await F.getDoc(sref)).data() || {};
+    const c = newCode({ member: 6, keys: 8, leader: 10 }[role]);
+    await F.setDoc(F.doc(db, 'codes', c), { tid, role });
+    await F.setDoc(sref, { [role]: c }, { merge: true });
+    if (role === 'member') await F.updateDoc(F.doc(db, 'teams', tid), { joinCode: c });
+    if (old[role]) await F.deleteDoc(F.doc(db, 'codes', old[role])).catch(() => {});
+    return c;
   },
   teamDoc(...p) { const { F, db } = this.fb; return F.doc(db, 'teams', this.team, ...p); },
   save(c, obj) {
@@ -1098,7 +1131,7 @@ Store.onChange = (what) => {
   const online = Store.mode === 'online';
   $('#syncDot').classList.toggle('on', online && !!Store.team);
   $('#syncTxt').textContent = !online ? `이 기기만 · ${Store.team}`
-    : Store.team ? `${Store.teamInfo?.name || '팀'} · ${ROLE_NAME[Store.role] || ''}` : (Store.user ? '팀 없음' : '로그인 필요');
+    : Store.team ? `${Store.teamInfo?.name || '팀'} · ${ROLE_NAME[Store.role] || ''}` : (Store.user ? '코드 입력 필요' : '연결 중…');
   document.body.classList.toggle('ro', !!Store.team && !canEdit());
   if (online && Store.team && what === 'me' && !Store.role) { toast('팀에서 나가졌어요'); Store.forgetTeam(Store.team); Store.closeTeam(); afterLogin(); return; }
   if (what === 'me') toast(`내 역할이 「${ROLE_NAME[Store.role]}」(으)로 바뀌었어요`);
@@ -1762,7 +1795,7 @@ function viewSetlistView() {
   function liveOn() { const L = cur.live; return !!(L && L.on && Date.now() - (L.at || 0) < 8 * 3600e3); }
   const stops = () => (cur.items || []).flatMap((it, i) => { const f = parseForm(it.form); return f.length ? f.map((l, j) => ({ i, j, l })) : [{ i, j: -1, l: '' }]; });
   const songTitle = i => Store.get('songs', cur.items[i]?.songId)?.title || '';
-  const me = () => (Store.members.find(m => m.uid === Store.user?.uid)?.name) || Store.user?.displayName || '';
+  const me = () => (Store.members.find(m => m.uid === Store.user?.uid)?.name) || Settings.get().myName || '';
   const myUid = () => Store.user?.uid || 'local';
   const mkMsg = (text, extra = {}) => ({ text, at: Date.now(), by: me(), uid: myUid(), ...extra });
   function pushLive(patch) {
@@ -2138,35 +2171,22 @@ async function exportPdf(sl, opts) {
   pdf.save(name + '.pdf');
 }
 
-/* ===================== 로그인 · 팀 ===================== */
-const IN_APP = /KAKAOTALK|NAVER|Instagram|FBAN|FBAV|Line\/|DaumApps|everytimeApp/i.test(navigator.userAgent);
-const AUTH_ERR = {
-  'auth/invalid-credential': '이메일 또는 비밀번호가 맞지 않아요', 'auth/wrong-password': '비밀번호가 맞지 않아요',
-  'auth/user-not-found': '가입되지 않은 이메일이에요', 'auth/email-already-in-use': '이미 가입된 이메일이에요. 로그인을 눌러 주세요',
-  'auth/weak-password': '비밀번호는 6자 이상으로 해 주세요', 'auth/invalid-email': '이메일 형식이 맞지 않아요',
-  'auth/unauthorized-domain': '이 주소가 Firebase 로그인 허용 도메인에 없어요 (관리자 설정 필요)',
-  'auth/operation-not-allowed': 'Firebase에서 이 로그인 방식이 꺼져 있어요 (관리자 설정 필요)',
-  'auth/too-many-requests': '시도가 너무 많아요. 잠시 후 다시 해 주세요', 'auth/network-request-failed': '인터넷 연결을 확인해 주세요'
-};
-const authMsg = e => AUTH_ERR[e?.code] || (e?.message || '오류가 났어요');
-function pendingJoin() {
-  const q = new URLSearchParams(location.search).get('join');
-  if (q) {
-    try { sessionStorage.setItem('conti.join', q); } catch {}
-    Settings.set({ pendingJoin: q });
-    const u = new URL(location.href); u.searchParams.delete('join'); history.replaceState(null, '', u);
-  }
-  let v = null; try { v = sessionStorage.getItem('conti.join'); } catch {}
-  v = v || Settings.get().pendingJoin;
-  if (!v) return null;
-  const [tid, code] = String(v).split('.');
-  return tid && code ? { tid, code } : null;
+/* ===================== 코드로 연결 (계정 없이) ===================== */
+function pendingCode() {
+  const q = new URLSearchParams(location.search).get('code');
+  if (q) { Settings.set({ pendingCode: normCode(q) }); const u = new URL(location.href); u.searchParams.delete('code'); history.replaceState(null, '', u); }
+  return Settings.get().pendingCode || '';
 }
-function clearJoin() { try { sessionStorage.removeItem('conti.join'); } catch {} Settings.set({ pendingJoin: '' }); }
-const inviteLink = () => `${location.origin}${location.pathname}?join=${Store.team}.${Store.teamInfo?.inviteCode || ''}`;
+const clearCode = () => Settings.set({ pendingCode: '' });
+const shareUrl = c => `${location.origin}${location.pathname}?code=${c}`;
+async function shareCode(c, roleName) {
+  const url = shareUrl(c), text = `「${Store.teamInfo?.name || '찬양팀'}」 찬양 콘티 ${roleName} 코드: ${fmtCode(c)}`;
+  if (navigator.share) { try { await navigator.share({ title: '찬양 콘티', text, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  textSheet(`${roleName} 코드 보내기`, '아래 내용을 복사해서 보내세요. 링크를 누르면 코드가 자동으로 입력돼요.', `${text}\n${url}`, null);
+}
 
 async function afterLogin() {
-  if (pendingJoin()) { go('join'); return; }
+  if (pendingCode()) { go('join'); return; }
   go('loading');
   const teams = await Store.myTeams();
   const order = [Settings.get().lastTeam, ...Object.keys(teams)].filter((x, i, a) => x && teams[x] !== undefined && a.indexOf(x) === i);
@@ -2178,164 +2198,150 @@ async function afterLogin() {
 }
 function viewLoading() { app.innerHTML = '<div class="empty"><div class="status-msg busy" style="justify-content:center">불러오는 중…</div></div>'; }
 
+/* 연결 실패 화면 (익명 접속이 꺼져 있을 때 등) */
 function viewAuth() {
-  const j = pendingJoin();
-  let mode = 'login';
   app.innerHTML = `<div class="authwrap"><div class="authcard">
-    <div style="text-align:center;font-size:40px">🎼</div>
-    <h2>찬양 콘티</h2>
-    <p class="sub">${j ? '초대 링크로 들어왔어요.<br>로그인하면 바로 팀에 참여해요.' : '팀의 콘티와 악보를 함께 보려면 로그인하세요.'}</p>
-    ${IN_APP ? `<div class="warnbox">카카오톡 등 앱 안의 브라우저에서는 구글 로그인이 막혀요. <b>크롬·사파리로 열어</b> 주세요.
-      ${/KAKAOTALK/i.test(navigator.userAgent) ? '<button class="btn sm block" id="openExt" style="margin-top:8px">크롬/사파리로 열기</button>' : '<br>오른쪽 위 메뉴 → "다른 브라우저로 열기"'}</div>` : ''}
-    <button class="btn block gbtn" id="gLogin"><b>G</b> Google로 계속하기</button>
-    <div class="or">또는 이메일</div>
-    <input type="text" id="aName" placeholder="이름 (예: 김인도)" class="hidden" autocomplete="name">
-    <input type="email" id="aEmail" placeholder="이메일" autocomplete="email">
-    <input type="password" id="aPw" placeholder="비밀번호 (6자 이상)" autocomplete="current-password">
-    <button class="btn pri block" id="eGo">로그인</button>
-    <div class="row" style="margin-top:8px"><button class="btn sm" id="eMode">처음이에요 · 가입하기</button><button class="btn sm" id="eReset">비밀번호 찾기</button></div>
-    <div class="status-msg" id="aMsg"></div>
-  </div></div>`;
-  const { Au, auth } = Store.fb, msg = t => { $('#aMsg').className = 'status-msg'; $('#aMsg').textContent = t; };
-  if ($('#openExt')) $('#openExt').onclick = () => { location.href = 'kakaotalk://web/openExternal?url=' + encodeURIComponent(location.href); };
-  $('#gLogin').onclick = async () => {
-    const pv = new Au.GoogleAuthProvider(); pv.setCustomParameters({ prompt: 'select_account' });
-    try { await Au.signInWithPopup(auth, pv); }
-    catch (e) {
-      if (['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment', 'auth/cancelled-popup-request'].includes(e.code)) { try { await Au.signInWithRedirect(auth, pv); } catch (e2) { msg('⚠️ ' + authMsg(e2)); } }
-      else if (e.code !== 'auth/popup-closed-by-user') msg('⚠️ ' + authMsg(e));
-    }
-  };
-  $('#eMode').onclick = () => {
-    mode = mode === 'login' ? 'signup' : 'login';
-    $('#aName').classList.toggle('hidden', mode === 'login');
-    $('#eGo').textContent = mode === 'login' ? '로그인' : '가입하고 시작';
-    $('#eMode').textContent = mode === 'login' ? '처음이에요 · 가입하기' : '이미 가입했어요 · 로그인';
-    $('#aPw').autocomplete = mode === 'login' ? 'current-password' : 'new-password';
-  };
-  $('#eGo').onclick = async () => {
-    const email = $('#aEmail').value.trim(), pw = $('#aPw').value, name = $('#aName').value.trim();
-    if (!email || !pw) { msg('이메일과 비밀번호를 입력하세요'); return; }
-    if (mode === 'signup' && !name) { msg('이름을 입력하세요 — 팀원에게 보이는 이름이에요'); $('#aName').focus(); return; }
-    $('#eGo').disabled = true;
-    try {
-      if (mode === 'login') await Au.signInWithEmailAndPassword(auth, email, pw);
-      else { const c = await Au.createUserWithEmailAndPassword(auth, email, pw); await Au.updateProfile(c.user, { displayName: name }); Store.user = c.user; }
-    } catch (e) { msg('⚠️ ' + authMsg(e)); }
-    finally { $('#eGo').disabled = false; }
-  };
-  $('#aPw').onkeydown = e => { if (e.key === 'Enter') $('#eGo').click(); };
-  $('#eReset').onclick = async () => {
-    const email = $('#aEmail').value.trim(); if (!email) { msg('위에 이메일을 먼저 입력하세요'); return; }
-    try { await Au.sendPasswordResetEmail(auth, email); msg('비밀번호 재설정 메일을 보냈어요. 메일함을 확인하세요.'); } catch (e) { msg('⚠️ ' + authMsg(e)); }
-  };
+    <div style="text-align:center;font-size:40px">⚠️</div><h2>연결하지 못했어요</h2>
+    <p class="sub">${esc(state.authErr || '인터넷 연결을 확인해 주세요.')}</p>
+    <button class="btn pri block" id="retry">다시 시도</button></div></div>`;
+  $('#retry').onclick = () => location.reload();
 }
 
+/* 코드 확인 → 이름 입력 → 참여 */
 async function viewJoin() {
-  const j = pendingJoin(); if (!j) { afterLogin(); return; }
-  app.innerHTML = '<div class="empty"><div class="status-msg busy">초대 확인 중…</div></div>';
-  const { F, db } = Store.fb;
-  let team = null; try { const d = await F.getDoc(F.doc(db, 'teams', j.tid)); team = d.exists() ? d.data() : null; } catch {}
-  const bad = !team ? '초대 링크가 올바르지 않거나 팀이 없어졌어요.' : team.inviteCode !== j.code ? '만료된 초대 링크예요. 인도자에게 새 링크를 받아 주세요.' : '';
+  const code = pendingCode(); if (!code) { afterLogin(); return; }
+  app.innerHTML = '<div class="empty"><div class="status-msg busy">코드 확인 중…</div></div>';
+  const info = await Store.codeInfo(code);
+  const myName = Settings.get().myName || '';
   app.innerHTML = `<div class="authwrap"><div class="authcard">
-    <div style="text-align:center;font-size:40px">${bad ? '⚠️' : '🙌'}</div>
-    <h2>${bad ? '참여할 수 없어요' : `「${esc(team.name)}」 팀 초대`}</h2>
-    <p class="sub">${bad || '참여하면 팀의 콘티와 악보를 볼 수 있어요.<br>편집 권한은 인도자가 정해요.'}</p>
-    ${bad ? '' : `<label>팀에서 보일 내 이름<input type="text" id="jName" value="${esc(Store.user.displayName || '')}" placeholder="예: 김건반"></label>
-      <button class="btn pri block" id="jGo">팀 참여하기</button>`}
-    <button class="btn block" id="jNo" style="margin-top:8px">${bad ? '확인' : '나중에'}</button>
-    <div class="status-msg" id="jMsg"></div>
-  </div></div>`;
-  $('#jNo').onclick = () => { clearJoin(); afterLogin(); };
-  if (!bad) $('#jGo').onclick = async () => {
-    const name = $('#jName').value.trim(); if (!name) { $('#jName').focus(); return; }
-    $('#jGo').disabled = true;
-    try { await Store.joinTeam(j.tid, j.code, name, team.name); clearJoin(); Settings.set({ lastTeam: j.tid }); toast(`「${team.name}」 팀에 참여했어요`); afterLogin(); }
-    catch (e) { $('#jMsg').textContent = '⚠️ 참여하지 못했어요: ' + (e.code || e.message); $('#jGo').disabled = false; }
-  };
+    <div style="text-align:center;font-size:40px">${info ? '🙌' : '⚠️'}</div>
+    <h2>${info ? `「${esc(info.team.name)}」` : '코드를 찾을 수 없어요'}</h2>
+    <p class="sub">${info ? `<b>${ROLE_NAME[info.role]}</b>(으)로 참여해요.<br>${info.role === 'member' ? '악보와 라이브 알림을 볼 수 있어요.' : info.role === 'keys' ? '곡·콘티 편집과 라이브 진행을 할 수 있어요.' : '모든 권한과 팀원 관리를 할 수 있어요.'}`
+      : `「${esc(fmtCode(code))}」 코드가 맞는지 확인하거나, 인도자에게 새 코드를 받아 주세요.`}</p>
+    ${info ? `<label>팀에서 보일 내 이름<input type="text" id="jName" value="${esc(myName)}" placeholder="예: 김건반"></label>
+      <button class="btn pri block" id="jGo">참여하기</button>` : ''}
+    <button class="btn block" id="jNo" style="margin-top:8px">${info ? '취소' : '다시 입력'}</button>
+    <div class="status-msg" id="jMsg"></div></div></div>`;
+  $('#jNo').onclick = () => { clearCode(); afterLogin(); };
+  if (info) {
+    $('#jName').onkeydown = e => { if (e.key === 'Enter') $('#jGo').click(); };
+    $('#jGo').onclick = async () => {
+      const name = $('#jName').value.trim(); if (!name) { $('#jName').focus(); return; }
+      $('#jGo').disabled = true;
+      try {
+        const role = await Store.joinByCode(code, info, name);
+        Settings.set({ myName: name, lastTeam: info.tid }); clearCode();
+        toast(`「${info.team.name}」 팀에 ${ROLE_NAME[role]}(으)로 참여했어요`, 3000); afterLogin();
+      } catch (e) { $('#jMsg').textContent = '⚠️ 참여하지 못했어요: ' + (e.code || e.message); $('#jGo').disabled = false; }
+    };
+  }
 }
 
+/* 처음 화면: 코드 입력 / 새 팀 만들기 */
 function viewNoTeam() {
-  const u = Store.user;
-  app.innerHTML = `
-    <div class="card"><h3>👋 ${esc(u?.displayName || u?.email || '')}님, 환영해요</h3>
-      <p class="hint" style="margin:0">아직 속한 팀이 없어요. 인도자라면 팀을 만들고, 팀원이라면 인도자에게 받은 초대 링크를 여세요.</p></div>
-    <div class="card"><h3>인도자: 새 팀 만들기</h3>
-      <label>팀 이름<input type="text" id="tName" placeholder="예: 청년부 찬양팀"></label>
-      <label>내 이름<input type="text" id="tMe" value="${esc(u?.displayName || '')}" placeholder="예: 김인도"></label>
-      <button class="btn pri block" id="tGo">팀 만들기</button></div>
-    <div class="card"><h3>팀원: 초대 링크로 참여</h3>
-      <input type="text" id="jLink" placeholder="받은 초대 링크를 붙여넣기">
-      <button class="btn block" id="jGo2" style="margin-top:8px">참여하기</button></div>
-    <button class="btn block" id="lo">로그아웃</button>`;
+  const myName = Settings.get().myName || '';
+  app.innerHTML = `<div class="authwrap" style="display:block">
+    <div class="authcard" style="margin:0 auto 12px">
+      <div style="text-align:center;font-size:40px">🎼</div><h2>찬양 콘티</h2>
+      <p class="sub">인도자에게 받은 <b>코드</b>를 입력하면 바로 연결돼요.</p>
+      <input type="text" id="cIn" placeholder="예: ABC-DEF" autocapitalize="characters" autocomplete="off" style="text-align:center;font-size:22px;letter-spacing:3px;font-weight:800">
+      <button class="btn pri block" id="cGo">연결하기</button>
+    </div>
+    <div class="authcard" style="margin:0 auto">
+      <h3 style="margin:0 0 6px;font-size:16px">인도자: 새 팀 만들기</h3>
+      <p class="hint">팀을 만들면 팀원·메인건반·인도자 코드가 생겨요.</p>
+      <input type="text" id="tName" placeholder="팀 이름 (예: 청년부 찬양팀)">
+      <input type="text" id="tMe" value="${esc(myName)}" placeholder="내 이름 (예: 김인도)">
+      <button class="btn block" id="tGo">팀 만들기</button>
+    </div></div>`;
+  const go2 = () => { const c = normCode($('#cIn').value); if (c.length < 6) { toast('코드를 확인해 주세요'); return; } Settings.set({ pendingCode: c }); go('join'); };
+  $('#cGo').onclick = go2; $('#cIn').onkeydown = e => { if (e.key === 'Enter') go2(); };
   $('#tGo').onclick = async () => {
     const n = $('#tName').value.trim(), me = $('#tMe').value.trim();
     if (!n || !me) { toast('팀 이름과 내 이름을 입력하세요'); return; }
     $('#tGo').disabled = true;
-    try { const tid = await Store.createTeam(n, me); Settings.set({ lastTeam: tid }); toast('팀을 만들었어요 — 설정에서 초대 링크를 보내세요', 3500); afterLogin(); }
+    try { const tid = await Store.createTeam(n, me); Settings.set({ lastTeam: tid, myName: me }); toast('팀을 만들었어요 — 설정에서 코드를 공유하세요', 3500); afterLogin(); }
     catch (e) { toast('만들지 못했어요: ' + (e.code || e.message)); $('#tGo').disabled = false; }
   };
-  $('#jGo2').onclick = () => {
-    const m = $('#jLink').value.match(/join=([\w-]+\.[\w-]+)/); if (!m) { toast('초대 링크 형식이 아니에요'); return; }
-    try { sessionStorage.setItem('conti.join', m[1]); } catch {} Settings.set({ pendingJoin: m[1] }); go('join');
-  };
-  $('#lo').onclick = () => Store.fb.Au.signOut(Store.fb.auth);
 }
 
 function teamCards() {
   if (Store.mode !== 'online' || !Store.team) return '';
   const me = Store.user, ti = Store.teamInfo || {}, lead = canManage();
+  const myM = Store.members.find(m => m.uid === me?.uid) || {};
   const members = Store.members.slice().sort((a, b) => ['leader', 'keys', 'member'].indexOf(a.role) - ['leader', 'keys', 'member'].indexOf(b.role) || (a.name || '').localeCompare(b.name || '', 'ko'));
+  const codeRow = (role, c, hint) => `<div class="mrow"><div class="nm"><b>${ROLE_NAME[role]} 코드</b><small>${hint}</small></div>
+      <span style="font-family:ui-monospace,Menlo,monospace;font-weight:800;font-size:16px;letter-spacing:1px">${esc(fmtCode(c || '…'))}</span>
+      <button class="btn sm pri" data-share="${role}">보내기</button>${lead ? `<button class="btn sm" data-regen="${role}" aria-label="새 코드">↻</button>` : ''}</div>`;
   return `
     <div class="card"><h3>팀 · ${esc(ti.name || '')}</h3>
-      <p class="hint">내 역할: <b>${ROLE_NAME[Store.role] || '-'}</b> · ${esc(me?.email || '')}</p>
-      ${lead ? `<div class="row"><input type="text" id="tRename" value="${esc(ti.name || '')}"><button class="btn sm" id="tRenameGo" style="flex:none">이름 변경</button></div>` : ''}
-      <div class="row" style="margin-top:8px"><select id="tSwitch"><option value="">다른 팀으로 이동…</option></select><button class="btn sm" id="tNew" style="flex:none">새 팀</button></div>
-      <div class="row" style="margin-top:8px"><button class="btn sm" id="lo">로그아웃</button><button class="btn sm danger" id="tLeave">팀 나가기</button></div>
+      <p class="hint">내 역할: <b>${ROLE_NAME[Store.role] || '-'}</b></p>
+      <div class="row"><input type="text" id="myName" value="${esc(myM.name || '')}" placeholder="내 이름"><button class="btn sm" id="myNameGo" style="flex:none">이름 저장</button></div>
+      ${lead ? `<div class="row" style="margin-top:8px"><input type="text" id="tRename" value="${esc(ti.name || '')}"><button class="btn sm" id="tRenameGo" style="flex:none">팀 이름 변경</button></div>` : ''}
+      <div class="row" style="margin-top:8px"><select id="tSwitch"><option value="">다른 팀으로 이동…</option></select><button class="btn sm" id="tCode" style="flex:none">코드 입력</button></div>
+      <div class="row" style="margin-top:8px"><button class="btn sm" id="tNew">새 팀 만들기</button><button class="btn sm danger" id="tLeave">이 팀에서 나가기</button></div>
+      <p class="hint" style="margin:8px 0 0">편집 코드나 인도자 코드를 받았다면 [코드 입력]으로 넣으면 역할이 올라가요.</p>
     </div>
-    ${lead ? `<div class="card"><h3>팀원 초대</h3>
-      <p class="hint">이 링크를 받은 사람은 로그인만 하면 <b>팀원(보기)</b>으로 참여해요. 역할은 아래에서 바꿔 주세요.</p>
-      <div class="row"><input type="text" readonly id="invLink" value="${esc(inviteLink())}"><button class="btn sm pri" id="invShare" style="flex:none">보내기</button></div>
-      <button class="btn sm" id="invNew" style="margin-top:8px">새 링크 만들기 (이전 링크는 막힘)</button></div>` : ''}
+    <div class="card"><h3>공유 코드</h3>
+      <p class="hint">코드나 링크를 받은 사람은 이름만 적으면 바로 연결돼요. 계정·로그인은 필요 없어요.</p>
+      ${codeRow('member', ti.joinCode, '모두에게 공유 · 보기')}
+      ${lead ? `<div id="secretCodes"><div class="status-msg busy">불러오는 중…</div></div>
+        <p class="hint" style="margin:8px 0 0">↻를 누르면 새 코드가 생기고 이전 코드는 막혀요. 이미 들어온 사람은 그대로예요.</p>` : ''}
+    </div>
     <div class="card"><h3>팀원 ${members.length}명</h3>
       <p class="hint">인도자: 모든 권한·팀원 관리 · 메인건반: 곡·콘티 편집과 라이브 진행 · 팀원: 보기</p>
-      ${members.map(m => `<div class="mrow"><div class="nm"><b>${esc(m.name || '(이름 없음)')}</b>${m.uid === me?.uid ? ' (나)' : ''}<small>${esc(m.email || '')}</small></div>
+      ${members.map(m => `<div class="mrow"><div class="nm"><b>${esc(m.name || '(이름 없음)')}</b>${m.uid === me?.uid ? ' (나)' : ''}</div>
         ${lead && m.uid !== me?.uid ? `<select data-role="${m.uid}">${['leader', 'keys', 'member'].map(r => `<option value="${r}" ${m.role === r ? 'selected' : ''}>${ROLE_NAME[r]}</option>`).join('')}</select>
           <button class="btn sm danger" data-kick="${m.uid}" aria-label="내보내기">✕</button>` : `<span class="rolechip">${ROLE_NAME[m.role] || ''}</span>`}</div>`).join('')}
     </div>`;
 }
 function bindTeamCards() {
   if (Store.mode !== 'online' || !Store.team) return;
-  const { F, Au, auth } = Store.fb;
+  const { F, db } = Store.fb;
   const leaders = Store.members.filter(m => m.role === 'leader').length;
-  $('#lo').onclick = async () => { if (!confirm('로그아웃할까요?')) return; Store.closeTeam(); await Au.signOut(auth); };
+  let secret = {};
+  const bindShare = () => $$('[data-share]').forEach(b => b.onclick = () => {
+    const r = b.dataset.share, c = r === 'member' ? Store.teamInfo?.joinCode : secret[r];
+    if (c) shareCode(c, ROLE_NAME[r]);
+  });
+  const bindRegen = () => $$('[data-regen]').forEach(b => b.onclick = async () => {
+    const r = b.dataset.regen;
+    if (!confirm(`${ROLE_NAME[r]} 코드를 새로 만들까요? 이전 코드로는 더 이상 들어올 수 없어요.`)) return;
+    try { secret[r] = await Store.regenCode(r); toast('새 코드를 만들었어요'); drawSecret(); } catch (e) { toast(e.code || e.message); }
+  });
+  const drawSecret = () => {
+    const box = $('#secretCodes'); if (!box) return;
+    const row = (role, hint) => `<div class="mrow"><div class="nm"><b>${ROLE_NAME[role]} 코드</b><small>${hint}</small></div>
+      <span style="font-family:ui-monospace,Menlo,monospace;font-weight:800;font-size:16px;letter-spacing:1px">${esc(fmtCode(secret[role] || '…'))}</span>
+      <button class="btn sm pri" data-share="${role}">보내기</button><button class="btn sm" data-regen="${role}" aria-label="새 코드">↻</button></div>`;
+    box.innerHTML = row('keys', '메인건반에게만') + row('leader', '인도자 추가·휴대폰 바꿀 때 (보관!)');
+    bindShare(); bindRegen();
+  };
+  if (canManage()) F.getDoc(Store.teamDoc('secret', 'codes')).then(d => { secret = d.data() || {}; drawSecret(); }).catch(() => { $('#secretCodes').innerHTML = '<p class="hint">코드를 불러오지 못했어요</p>'; });
+  bindShare(); bindRegen();
+  $('#myNameGo').onclick = () => { const n = $('#myName').value.trim(); if (!n) return; Settings.set({ myName: n }); F.updateDoc(Store.teamDoc('members', Store.user.uid), { name: n }).then(() => toast('이름을 저장했어요')).catch(e => toast(e.code)); };
   Store.myTeams().then(t => {
     const sel = $('#tSwitch'); if (!sel) return;
     Object.entries(t).filter(([id]) => id !== Store.team).forEach(([id, n]) => sel.insertAdjacentHTML('beforeend', `<option value="${esc(id)}">${esc(n)}</option>`));
     if (sel.options.length === 1) sel.options[0].textContent = '다른 팀 없음';
   });
   $('#tSwitch').onchange = async e => { if (!e.target.value) return; Settings.set({ lastTeam: e.target.value }); go('loading'); try { await Store.openTeam(e.target.value); go('setlists'); } catch { afterLogin(); } };
+  $('#tCode').onclick = () => { const c = normCode(prompt('받은 코드를 입력하세요') || ''); if (c.length >= 6) { Settings.set({ pendingCode: c }); go('join'); } };
   $('#tNew').onclick = () => go('noteam');
   $('#tLeave').onclick = async () => {
     if (Store.role === 'leader' && leaders <= 1 && Store.members.length > 1) { toast('다른 인도자를 먼저 지정해야 나갈 수 있어요'); return; }
-    if (!confirm(`「${Store.teamInfo?.name}」 팀에서 나갈까요?`)) return;
+    if (!confirm(`「${Store.teamInfo?.name}」 팀에서 나갈까요? 다시 들어오려면 코드가 필요해요.`)) return;
     const tid = Store.team; await F.deleteDoc(Store.teamDoc('members', Store.user.uid)).catch(() => {});
     await Store.forgetTeam(tid); Store.closeTeam(); afterLogin();
   };
   if ($('#tRenameGo')) $('#tRenameGo').onclick = () => { const n = $('#tRename').value.trim(); if (n) F.updateDoc(Store.teamDoc(), { name: n }).then(() => toast('팀 이름을 바꿨어요')).catch(e => toast(e.code)); };
-  if ($('#invShare')) $('#invShare').onclick = async () => {
-    const url = inviteLink(), text = `「${Store.teamInfo?.name}」 찬양 콘티 팀에 초대합니다`;
-    if (navigator.share) { try { await navigator.share({ title: '찬양 콘티 초대', text, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
-    textSheet('초대 링크', '아래 링크를 복사해서 팀원에게 보내세요.', url, null);
-  };
-  if ($('#invNew')) $('#invNew').onclick = () => { if (confirm('새 링크를 만들면 이전 초대 링크로는 참여할 수 없어요. 계속할까요?')) F.updateDoc(Store.teamDoc(), { inviteCode: randCode() }).then(() => toast('새 초대 링크를 만들었어요')); };
   $$('[data-role]').forEach(sel => sel.onchange = () => {
     const m = Store.members.find(x => x.uid === sel.dataset.role);
     F.updateDoc(Store.teamDoc('members', sel.dataset.role), { role: sel.value }).then(() => toast(`${m?.name || ''}님 → ${ROLE_NAME[sel.value]}`)).catch(e => toast(e.code));
   });
   $$('[data-kick]').forEach(b => b.onclick = () => {
     const m = Store.members.find(x => x.uid === b.dataset.kick);
-    if (confirm(`${m?.name || '이 팀원'}님을 팀에서 내보낼까요?`)) F.deleteDoc(Store.teamDoc('members', b.dataset.kick)).catch(e => toast(e.code));
+    if (confirm(`${m?.name || '이 팀원'}님을 팀에서 내보낼까요? (코드를 알면 다시 들어올 수 있으니 필요하면 코드도 새로 만드세요)`)) F.deleteDoc(Store.teamDoc('members', b.dataset.kick)).catch(e => toast(e.code));
   });
 }
 
@@ -2448,14 +2454,22 @@ window.addEventListener('resize', debounce(() => rerenderScores && rerenderScore
   go('loading');
   await Store.init();
   if (Store.mode !== 'online') { Store.onChange(); go('setlists'); return; }
-  pendingJoin(); // 초대 링크를 로그인 전에 기억
+  pendingCode(); // 링크로 받은 코드를 기억
   const { Au, auth } = Store.fb;
-  try { await Au.getRedirectResult(auth); } catch (e) { toast(authMsg(e), 4000); }
   let lastUid = undefined;
   Au.onAuthStateChanged(auth, async user => {
-    if ((user?.uid || null) === lastUid) return; lastUid = user?.uid || null;
+    if (!user) {
+      // 계정 없이 이 기기를 자동으로 연결 (Firebase 익명 로그인)
+      try { await Au.signInAnonymously(auth); }
+      catch (e) {
+        state.authErr = e.code === 'auth/operation-not-allowed' || e.code === 'auth/admin-restricted-operation'
+          ? 'Firebase 콘솔 → Authentication → 로그인 방법에서 「익명」을 사용 설정해 주세요.' : (e.code || e.message);
+        go('auth');
+      }
+      return;
+    }
+    if (user.uid === lastUid) return; lastUid = user.uid;
     Store.user = user; Store.closeTeam(); Store.onChange();
-    if (!user) { go('auth'); return; }
     await afterLogin();
   });
 })();
