@@ -452,6 +452,31 @@ body.lyopen{overflow:hidden}
 .lybar .btn span{font-size:18px;line-height:1}
 .lybar .btn:disabled{opacity:.35}
 .lydrag{position:fixed;left:50%;transform:translateX(-50%);background:#4f46e5;color:#fff;font-weight:700;font-size:13px;padding:7px 14px;border-radius:999px;pointer-events:none;z-index:90;box-shadow:0 8px 20px rgba(79,70,229,.35)}
+.inkbtn.on{background:#4f46e5;color:#fff;border-color:#4f46e5}
+.perfink{left:52px}
+body.ink-on .score{touch-action:none;-webkit-user-select:none;user-select:none}
+body.ink-on .score svg{cursor:crosshair}
+body.ink-on .zoombar,body.ink-on .livectl{display:none}
+body.ink-on main{padding-bottom:150px}
+.inkbar{position:fixed;left:8px;right:8px;margin:0 auto;bottom:calc(env(safe-area-inset-bottom) + 10px);z-index:85;max-width:560px;box-sizing:border-box;background:rgba(15,23,42,.94);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);color:#fff;border-radius:18px;padding:8px;box-shadow:0 12px 30px rgba(15,23,42,.35);animation:slideUp .28s var(--ease) both;user-select:none;-webkit-user-select:none}
+.inkbar.team{box-shadow:0 0 0 2px #f59e0b,0 12px 30px rgba(15,23,42,.35)}
+.ibrow{display:flex;gap:4px}
+.ib2{margin-top:6px;align-items:center;flex-wrap:wrap;gap:6px}
+.ibt{flex:1;display:flex;flex-direction:column;align-items:center;gap:1px;border:0;background:transparent;color:#cbd5e1;font-size:11px;font-weight:700;padding:6px 2px;border-radius:10px;cursor:pointer}
+.ibt i{font-style:normal;font-size:17px;line-height:1.1}
+.ibt.on{background:#fff;color:#0f172a}
+.ibcol{display:flex;gap:5px;padding:0 2px}
+.ibc{width:24px;height:24px;border-radius:50%;border:2px solid rgba(255,255,255,.25);background:var(--c);cursor:pointer;padding:0}
+.ibc.on{border-color:#fff;box-shadow:0 0 0 2px var(--c)}
+.ibseg{display:flex;background:rgba(255,255,255,.1);border-radius:9px;padding:2px}
+.ibseg button{border:0;background:none;color:#cbd5e1;font-size:11.5px;font-weight:700;padding:5px 8px;border-radius:7px;cursor:pointer}
+.ibseg button.on{background:#fff;color:#0f172a}
+.ibseg button[data-layer=team].on{background:#f59e0b;color:#1f1300}
+.ibx{border:0;background:rgba(255,255,255,.1);color:#fff;width:32px;height:30px;border-radius:9px;font-size:15px;cursor:pointer}
+.ibx.on{background:#fff;color:#0f172a}
+.ibx:disabled{opacity:.35}
+.ibdone{margin-left:auto;border:0;background:#4f46e5;color:#fff;font-weight:800;font-size:13px;padding:7px 14px;border-radius:10px;cursor:pointer}
+.ibhint{font-size:11px;color:#94a3b8;margin:6px 4px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -532,7 +557,7 @@ function randCode(n = 10) { const a = 'abcdefghjkmnpqrstuvwxyz23456789'; const r
 
 const Store = {
   mode: 'local', team: '', fb: null, user: null, role: 'leader', teamInfo: null, members: [], unsubs: [],
-  data: { songs: [], setlists: [] },
+  data: { songs: [], setlists: [], ink: [] },
   onChange: () => {},
   async init() {
     let cfg = FIREBASE_CONFIG;
@@ -546,7 +571,7 @@ const Store = {
   },
   key(c) { return `conti.${this.team}.${c}`; },
   loadLocal() {
-    for (const c of ['songs', 'setlists']) {
+    for (const c of ['songs', 'setlists', 'ink']) {
       try { this.data[c] = JSON.parse(localStorage.getItem(this.key(c))) || []; } catch { this.data[c] = []; }
     }
     this.onChange();
@@ -593,7 +618,7 @@ const Store = {
     if (this.rt && this.team && this.user) { try { this.rt.D.remove(this.rtRef(`presence/${this.team}/${this.user.uid}`)); } catch {} }
     this.liveMap = {}; this.presence = {};
     this.team = ''; this.teamInfo = null; this.members = []; this.role = null;
-    this.data = { songs: [], setlists: [] };
+    this.data = { songs: [], setlists: [], ink: [] };
   },
   /* 팀 열기: 내 멤버 정보 → 팀 정보·팀원·곡·콘티 실시간 구독 */
   async openTeam(tid) {
@@ -622,6 +647,9 @@ const Store = {
         this.data[c] = snap.docs.map(d => ({ ...d.data(), id: d.id })); this.onChange(c);
       }))
     ]);
+    // 팀 공유 메모 (규칙이 아직 없으면 조용히 건너뜀 — 팀 열기를 막지 않음)
+    this.unsubs.push(F.onSnapshot(F.collection(db, 'teams', tid, 'ink'), snap => { this.data.ink = snap.docs.map(d => ({ ...d.data(), id: d.id })); this.onChange('ink'); },
+      e => { console.warn('ink', e); this.inkDenied = true; }));
     if (this.rt) {
       const { D } = this.rt;
       this.unsubs.push(D.onValue(this.rtRef(`live/${tid}`), snap => { this.liveMap = snap.val() || {}; this.onChange('live'); }, e => console.warn('live', e)));
@@ -852,6 +880,7 @@ function defaultForm(song) {
 const ZMIN = 0.5, ZMAX = 2.5;
 function getZoom() { const z = +Settings.get().zoom; return z >= ZMIN && z <= ZMAX ? z : 1; }
 let rerenderScores = null; // 현재 화면의 악보 다시 그리기 함수
+let inkHook = null; // 공유 메모가 바뀌면 다시 그리기
 function setZoom(z) {
   z = Math.round(Math.max(ZMIN, Math.min(ZMAX, z)) * 20) / 20;
   Settings.set({ zoom: z });
@@ -936,7 +965,7 @@ function fullBreaks(abc, breaks) {
 function layoutMeasures(tune) {
   const meas = [], lines = [], cnt = [];
   let sec = 0, prevStaff = false;
-  (tune?.lines || []).forEach(line => {
+  (tune?.lines || []).forEach((line, L) => {
     if (!line.staff) { if (prevStaff) { sec++; prevStaff = false; } return; }
     prevStaff = true;
     const voice = line.staff[0]?.voices?.[0] || [];
@@ -944,7 +973,7 @@ function layoutMeasures(tune) {
     voice.forEach(e => {
       const loc = cnt[sec] || 0, key = sec + ':' + loc;
       let m = row[row.length - 1];
-      if (!m || m.key !== key) { m = { key, sec, loc, x1: Infinity, x2: -Infinity, svg: null, notes: 0 }; row.push(m); }
+      if (!m || m.key !== key) { m = { key, sec, loc, L, x1: Infinity, x2: -Infinity, svg: null, notes: 0 }; row.push(m); }
       (e.abselem?.elemset || []).forEach(n => { let bb; try { bb = n.getBBox(); } catch { return; } if (!bb.width && !bb.height) return; m.svg = m.svg || n.ownerSVGElement; m.x1 = Math.min(m.x1, bb.x); m.x2 = Math.max(m.x2, bb.x + bb.width); });
       if (e.el_type === 'note') m.notes++;
       if (e.el_type === 'bar') cnt[sec] = loc + 1;
@@ -1795,13 +1824,14 @@ function liveInvite(L, join) {
 }
 function leavePerf() {
   document.body.classList.remove('perf');
-  ['#perfBox', '#perfMenu', '#perfX'].forEach(id => $(id)?.remove());
+  ['#perfBox', '#perfMenu', '#perfX', '#perfInk'].forEach(id => $(id)?.remove());
   try { if (document.fullscreenElement) document.exitFullscreen(); } catch {}
   try { perfWake && perfWake.release(); } catch {} perfWake = null;
 }
 
 function go(view, id = null, ret = null) {
   document.body.classList.remove('ps-open');
+  inkMode(false); inkHook = null;
   state.view = view; state.id = id; state.ret = ret; editor = null; rerenderScores = null; viewHook = null; presenceHook = null; liveHook = null;
   $('#liveInvite')?.remove();
   leavePerf();
@@ -1831,6 +1861,7 @@ Store.onChange = (what) => {
   if (what === 'open') heartbeat(true);
   if (what === 'setlists' || what === 'open' || what === 'live') setTimeout(checkLiveStart, 0);
   if (what === 'live' && liveHook) liveHook();
+  if (what === 'ink' && inkHook) inkHook();
   if (['setlists', 'songs'].includes(state.view) || (state.view === 'settings' && ['members', 'team', 'me'].includes(what))) render();
   else if (what === 'setlists' && viewHook) viewHook();
 };
@@ -2539,6 +2570,7 @@ function viewSetlistView() {
       <button class="btn sm" id="back">← 목록</button><div class="sp"></div>
       <button class="btn sm ed" id="dup">복제</button>
       <button class="btn sm ed" id="edit">편집</button>
+      <button class="btn sm inkbtn" id="inkBtn">✏️ 필기</button>
       <button class="btn acc" id="pdf">PDF</button>
     </div>
     <div class="card" id="slTop">
@@ -2563,6 +2595,8 @@ function viewSetlistView() {
     go('setlist-edit', saved.id);
   };
   $('#pdf').onclick = () => go('pdf-preview', sl.id);
+  $('#inkBtn').onclick = () => inkMode(!inkState.on);
+  inkHook = () => inkRepaintAll();
   const blocks = $('#blocks');
   const cur = clone(sl); // 이 화면에서 송폼을 바로 고치고 저장
   cur.live = Store.liveOf(sl.id);
@@ -2601,8 +2635,8 @@ function viewSetlistView() {
     if (!song || !el) return;
     if (!song.abc) { el.innerHTML = '<div class="empty" style="padding:14px">악보 없음</div>'; return; }
     const [abc, o] = setlistScoreArgs(song, it, false);
-    if (canEdit()) o.onClick = (e, n, cls) => scoreTap(i, cls);
-    renderScore(el, abc, o);
+    if (canEdit()) o.onClick = (e, n, cls) => { if (!inkState.on) scoreTap(i, cls); };
+    inkAttach(el, renderScore(el, abc, o), song.id, sl.id);
   };
   const drawForm = i => {
     const box = $(`[data-fc="${i}"]`); if (!box) return;
@@ -2779,6 +2813,8 @@ function viewSetlistView() {
     document.body.appendChild(box);
     const x = document.createElement('button'); x.className = 'perfx'; x.id = 'perfX'; x.textContent = '✕'; x.setAttribute('aria-label', '전체화면 끝내기');
     document.body.appendChild(x); x.onclick = exitPerf;
+    const pi = document.createElement('button'); pi.className = 'perfx perfink inkbtn' + (inkState.on ? ' on' : ''); pi.id = 'perfInk'; pi.textContent = '✏️'; pi.setAttribute('aria-label', '필기');
+    document.body.appendChild(pi); pi.onclick = () => inkMode(!inkState.on);
     if ($('#pMenuBtn')) $('#pMenuBtn').onclick = openPerfMenu;
     $('#pGoNow').onclick = () => { const L = cur.live; if (L && liveOn()) { const sg = Store.get('songs', cur.items[L.i]?.songId); const sec = L.j >= 0 ? secForLabel(sg, parseForm(cur.items[L.i].form)[L.j]) : null; sec ? flashSection(L.i, sec.start, sec.end, secColor(sec.label), true) : scrollToBlock(L.i); } };
     $('#pGoMsg').onclick = () => jumpTo(lastMsg);
@@ -2902,6 +2938,326 @@ function viewSetlistView() {
   rerenderScores();
 }
 
+/* ===================== 필기·메모 =====================
+   개인 필기: 이 기기에만 저장 (localStorage)   팀 공유: 온라인 (teams/{팀}/ink/{곡[__콘티]})
+   위치는 「마디 번호 + 마디 안 가로 비율 + 오선 간격 단위 세로」로 저장 → 배율·줄바꿈이 달라도 같은 자리 */
+const INK_COLORS = ['#e11d48', '#2563eb', '#16a34a', '#111827', '#f59e0b'];
+const INK_TOOLS = [['pen', '펜', '✒'], ['hl', '형광', '▬'], ['text', '글자', 'T'], ['line', '선', '╱'], ['arrow', '화살표', '↗'], ['erase', '지우개', '⌫']];
+const InkStore = {
+  key() { return 'conti.ink.' + (Store.team || 'local'); },
+  mine() {
+    if (this._k !== this.key()) { try { this._m = JSON.parse(localStorage.getItem(this.key())) || {}; } catch { this._m = {}; } this._k = this.key(); }
+    return this._m;
+  },
+  docId: (songId, slId) => slId ? `${songId}__${slId}` : songId,
+  get(layer, id) { return layer === 'mine' ? (this.mine()[id] || []) : (Store.get('ink', id)?.items || []); },
+  set(layer, id, items, meta) {
+    items = items.filter(Boolean);
+    if (layer === 'mine') {
+      const m = this.mine(); if (items.length) m[id] = items; else delete m[id];
+      try { localStorage.setItem(this.key(), JSON.stringify(m)); } catch { toast('기기 저장 공간이 부족해요'); }
+      return;
+    }
+    const doc = { id, ...meta, items };
+    const arr = Store.data.ink || (Store.data.ink = []), k = arr.findIndex(x => x.id === id);
+    if (k >= 0) arr[k] = { ...arr[k], items }; else arr.push(doc);
+    clearTimeout((this._t = this._t || {})[id]);
+    this._t[id] = setTimeout(() => {
+      if (!items.length && Store.mode === 'online') Store.remove('ink', id);
+      else Store.save('ink', doc);
+    }, 500);
+  },
+  /* 이 곡에 보여 줄 모든 필기: [{layer, id, item}] */
+  list(songId, slId, show = { mine: true, team: true }) {
+    const ids = [this.docId(songId), this.docId(songId, slId)], out = [];
+    for (const layer of ['team', 'mine']) {
+      if (!show[layer]) continue;
+      for (const id of ids) this.get(layer, id).forEach(item => out.push({ layer, id, item }));
+    }
+    return out;
+  }
+};
+const inkState = Object.assign({ on: false, tool: 'pen', color: INK_COLORS[0], layer: 'mine', scope: 'song', finger: false }, (() => { try { return JSON.parse(localStorage.getItem('conti.inkPrefs')) || {}; } catch { return {}; } })(), { on: false });
+const saveInkPrefs = () => { const { on, ...p } = inkState; try { localStorage.setItem('conti.inkPrefs', JSON.stringify(p)); } catch {} };
+const inkUndo = [];
+let inkLast = null; // 이어 쓰는 손글씨 묶음
+
+/* 그려진 악보에서 마디·오선 위치 */
+function staffBox(svg, L) {
+  let y1 = Infinity, y2 = -Infinity, x1 = Infinity, x2 = -Infinity;
+  svg.querySelectorAll(`.abcjs-staff.abcjs-l${L}`).forEach(n => {
+    let bb; try { bb = n.getBBox(); } catch { return; }
+    y1 = Math.min(y1, bb.y); y2 = Math.max(y2, bb.y + bb.height); x1 = Math.min(x1, bb.x); x2 = Math.max(x2, bb.x + bb.width);
+  });
+  return isFinite(y1) && y2 - y1 > 4 ? { y1, y2, x1, x2 } : null;
+}
+function inkGeo(tune) {
+  const { meas } = layoutMeasures(tune), cache = new Map();
+  const out = [];
+  meas.forEach(m => {
+    const ck = m.L + '|' + (m.svg.__id || (m.svg.__id = Math.random()));
+    let sb = cache.get(ck); if (sb === undefined) { sb = staffBox(m.svg, m.L); cache.set(ck, sb); }
+    if (!sb) return;
+    out.push({ ...m, top: sb.y1, sp: (sb.y2 - sb.y1) / 4, lx1: sb.x1, lx2: sb.x2 });
+  });
+  out.byKey = Object.fromEntries(out.map(m => [m.key, m]));
+  return out;
+}
+function svgPt(svg, cx, cy) { const p = svg.createSVGPoint(); p.x = cx; p.y = cy; const m = svg.getScreenCTM(); return m ? p.matrixTransform(m.inverse()) : { x: cx, y: cy }; }
+function anchorAt(geo, svg, x, y) {
+  const cand = geo.filter(m => m.svg === svg); if (!cand.length) return null;
+  let best = null, bd = Infinity;
+  cand.forEach(m => { const d = Math.abs(y - (m.top + 2 * m.sp)); if (d < bd - 0.01) { bd = d; best = m; } });
+  const line = cand.filter(m => m.svg === best.svg && m.L === best.L);
+  const m = line.find(m => x >= m.x1 && x <= m.x2) || line.reduce((a, b) => Math.abs(x - (a.x1 + a.x2) / 2) < Math.abs(x - (b.x1 + b.x2) / 2) ? a : b);
+  return { m: m.key, fx: r3((x - m.x1) / Math.max(1, m.x2 - m.x1)), fy: r3((y - m.top) / m.sp), g: m };
+}
+const r3 = v => Math.round(v * 1000) / 1000;
+function posOf(geo, a) { const m = a && geo.byKey[a.m]; return m ? { x: m.x1 + a.fx * (m.x2 - m.x1), y: m.top + a.fy * m.sp, m } : null; }
+
+/* 필기 그리기 (악보 SVG 안에 같은 좌표로) */
+function inkPaint(el, geo, entries, opt = {}) {
+  el.querySelectorAll('.inkg').forEach(g => g.remove());
+  const NS = 'http://www.w3.org/2000/svg', groups = new Map(), hits = [];
+  const G = svg => {
+    let g = groups.get(svg);
+    if (!g) { g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'inkg'); g.setAttribute('pointer-events', 'none'); svg.appendChild(g); groups.set(svg, g); }
+    return g;
+  };
+  const px = svg => { if (opt.export) return 1; const vb = svg.viewBox?.baseVal, w = svg.getBoundingClientRect().width; return vb && vb.width && w ? w / vb.width : 1; };
+  const mk = (svg, tag, at) => { const n = document.createElementNS(NS, tag); Object.entries(at).forEach(([k, v]) => n.setAttribute(k, v)); G(svg).appendChild(n); return n; };
+  const head = (svg, x0, y0, x1, y1, w, c) => {
+    const a = Math.atan2(y1 - y0, x1 - x0), L = w * 4.2;
+    mk(svg, 'polygon', { points: `${x1},${y1} ${x1 - L * Math.cos(a - .45)},${y1 - L * Math.sin(a - .45)} ${x1 - L * Math.cos(a + .45)},${y1 - L * Math.sin(a + .45)}`, fill: c });
+  };
+  entries.forEach(({ layer, id, item }) => {
+    const shared = layer === 'team';
+    if (item.t === 'g') {
+      const P = posOf(geo, item); if (!P) return;
+      const svg = P.m.svg, s = P.m.sp, k = px(svg);
+      const strokes = item.s.map(st => ({ st, pts: st.p.map(([dx, dy]) => [P.x + dx * s, P.y + dy * s]) }));
+      let xmax = -Infinity, xmin = Infinity; strokes.forEach(o => o.pts.forEach(([x]) => { xmax = Math.max(xmax, x); xmin = Math.min(xmin, x); }));
+      let shift = 0; if (xmax > P.m.lx2) shift = Math.max(P.m.lx1 - xmin, P.m.lx2 - xmax); // 줄 끝을 넘으면 왼쪽으로 당김
+      const abs = [];
+      strokes.forEach(({ st, pts }) => {
+        const p2 = pts.map(([x, y]) => [x + shift, y]); abs.push(...p2);
+        const w = Math.max(st.w * s, (st.t === 'hl' ? 6 : 1.6) / k);
+        const d = p2.length === 1 ? `M${p2[0][0]},${p2[0][1]}l0.01,0` : 'M' + p2.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join('L');
+        mk(svg, 'path', { d, fill: 'none', stroke: st.c, 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', opacity: st.t === 'hl' ? .32 : .92 });
+      });
+      hits.push({ layer, id, item, svg, pts: abs, r: Math.max(s, 9 / k) });
+    } else if (item.t === 'text') {
+      const P = posOf(geo, item); if (!P) return;
+      const svg = P.m.svg, k = px(svg), fs = Math.max((item.z || 1.7) * P.m.sp, 12 / k);
+      const wEst = [...item.text].reduce((a, ch) => a + (/[ -~]/.test(ch) ? .58 : .98), 0) * fs + (shared ? fs * 1.2 : 0);
+      let x = P.x; if (x + wEst > P.m.lx2) x = Math.max(P.m.lx1, P.m.lx2 - wEst);
+      const t = mk(svg, 'text', { x, y: P.y, 'font-size': fs, 'font-weight': 700, fill: item.c, 'font-family': CF, 'paint-order': 'stroke', stroke: '#fff', 'stroke-width': fs * .22, 'stroke-linejoin': 'round' });
+      t.textContent = (shared ? '📌' : '') + item.text;
+      hits.push({ layer, id, item, svg, box: [x, P.y - fs, x + wEst, P.y + fs * .3] });
+    } else if (item.t === 'line') {
+      const A = posOf(geo, item.a), B = posOf(geo, item.b); if (!A || !B) return;
+      const w0 = item.w || .3;
+      const seg = (svg, x0, y0, x1, y1, end) => {
+        const w = Math.max(w0 * (A.m.sp), 1.6 / px(svg));
+        mk(svg, 'line', { x1: x0, y1: y0, x2: x1, y2: y1, stroke: item.c, 'stroke-width': w, 'stroke-linecap': 'round', opacity: .92 });
+        if (end && item.arrow) head(svg, x0, y0, x1, y1, w, item.c);
+        hits.push({ layer, id, item, svg, pts: [[x0, y0], [(x0 + x1) / 2, (y0 + y1) / 2], [x1, y1]], r: Math.max(A.m.sp, 9 / px(svg)), seg: true });
+      };
+      if (A.m.svg === B.m.svg && A.m.L === B.m.L) seg(A.m.svg, A.x, A.y, B.x, B.y, true);
+      else { seg(A.m.svg, A.x, A.y, A.m.lx2, A.y, false); seg(B.m.svg, B.m.lx1, B.y, B.x, B.y, true); } // 두 줄에 걸치면 나눠 그림
+    }
+  });
+  // PDF: 줄마다 따로 된 그림 밖으로 나간 필기가 잘리지 않게 그림 높이를 넓힘
+  if (opt.export) groups.forEach((g, svg) => {
+    let bb; try { bb = g.getBBox(); } catch { return; }
+    const vb = svg.viewBox?.baseVal; if (!vb || !vb.height || !bb.height) return;
+    const top = Math.min(vb.y, bb.y - 3), bot = Math.max(vb.y + vb.height, bb.y + bb.height + 3);
+    if (top === vb.y && bot === vb.y + vb.height) return;
+    const ratio = (parseFloat(svg.getAttribute('height')) || vb.height) / vb.height;
+    svg.setAttribute('viewBox', `${vb.x} ${top} ${vb.width} ${bot - top}`);
+    svg.setAttribute('height', (bot - top) * ratio);
+    if (svg.parentElement) svg.parentElement.style.height = 'auto';
+  });
+  return hits;
+}
+
+/* 악보 하나에 필기 붙이기: 그리기 + (필기 모드일 때) 입력 받기 */
+function inkAttach(el, tune, songId, slId, opt = {}) {
+  if (!tune) return;
+  const geo = inkGeo(tune);
+  const ctx = el._ink = { el, geo, songId, slId, hits: [] };
+  const show = opt.show || { mine: true, team: true };
+  ctx.paint = () => { ctx.hits = inkPaint(el, geo, InkStore.list(songId, slId, show), opt); };
+  ctx.paint();
+  if (opt.export || el._inkBound) return;
+  el._inkBound = true;
+  let cur = null;
+  const ctxNow = () => el._ink;
+  el.addEventListener('pointerdown', e => {
+    if (!inkState.on) return;
+    const C = ctxNow(); if (!C) return;
+    e.stopPropagation(); e.preventDefault();
+    if (e.pointerType === 'touch' && !inkState.finger) { cur = { scroll: true, y: e.clientY, x: e.clientX }; return; } // 손가락 = 스크롤
+    const svg = e.target.closest?.('svg') || el.querySelector('svg'); if (!svg) return;
+    const p = svgPt(svg, e.clientX, e.clientY);
+    try { el.setPointerCapture(e.pointerId); } catch {}
+    const tool = inkState.tool;
+    if (tool === 'erase') { cur = { tool, svg }; inkErase(C, svg, p); return; }
+    if (tool === 'text') { cur = { tool, svg, p, x: e.clientX, y: e.clientY }; return; }
+    const NS = 'http://www.w3.org/2000/svg', live = document.createElementNS(NS, tool === 'line' || tool === 'arrow' ? 'line' : 'path');
+    const k = (() => { const vb = svg.viewBox?.baseVal, w = svg.getBoundingClientRect().width; return vb && vb.width && w ? w / vb.width : 1; })();
+    const a0 = anchorAt(C.geo, svg, p.x, p.y), sp = a0?.g?.sp || 8;
+    live.setAttribute('stroke', inkState.color); live.setAttribute('fill', 'none'); live.setAttribute('stroke-linecap', 'round'); live.setAttribute('stroke-linejoin', 'round');
+    live.setAttribute('stroke-width', tool === 'hl' ? Math.max(1.1 * sp, 6 / k) : Math.max(.22 * sp, 1.6 / k));
+    if (tool === 'hl') live.setAttribute('opacity', .32);
+    live.setAttribute('class', 'inklive'); live.setAttribute('pointer-events', 'none'); svg.appendChild(live);
+    cur = { tool, svg, live, pts: [[p.x, p.y]], sp };
+    if (live.tagName === 'line') { live.setAttribute('x1', p.x); live.setAttribute('y1', p.y); live.setAttribute('x2', p.x); live.setAttribute('y2', p.y); }
+    else live.setAttribute('d', `M${p.x},${p.y}l0.01,0`);
+  }, true);
+  el.addEventListener('pointermove', e => {
+    if (!cur || !inkState.on) return;
+    e.preventDefault();
+    if (cur.scroll) { window.scrollBy(0, cur.y - e.clientY); cur.y = e.clientY; return; }
+    const C = ctxNow(), p = svgPt(cur.svg, e.clientX, e.clientY);
+    if (cur.tool === 'erase') { inkErase(C, cur.svg, p); return; }
+    if (cur.tool === 'text') return;
+    if (cur.live.tagName === 'line') { cur.live.setAttribute('x2', p.x); cur.live.setAttribute('y2', p.y); cur.end = [p.x, p.y]; return; }
+    const lp = cur.pts[cur.pts.length - 1];
+    if (Math.hypot(p.x - lp[0], p.y - lp[1]) < cur.sp * .1) return;
+    cur.pts.push([p.x, p.y]);
+    cur.live.setAttribute('d', 'M' + cur.pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join('L'));
+  }, { capture: true, passive: false });
+  const up = e => {
+    if (!cur) return;
+    const c = cur; cur = null; const C = ctxNow();
+    if (c.scroll || !C) return;
+    if (c.tool === 'erase') return;
+    if (c.tool === 'text') { if (Math.hypot(e.clientX - c.x, e.clientY - c.y) < 12) inkText(C, c.svg, c.p); return; }
+    c.live.remove();
+    if (c.live.tagName === 'line') {
+      if (!c.end) return;
+      const a = anchorAt(C.geo, c.svg, +c.live.getAttribute('x1'), +c.live.getAttribute('y1')), b = anchorAt(C.geo, c.svg, c.end[0], c.end[1]);
+      if (!a || !b || Math.hypot(c.end[0] - c.live.getAttribute('x1'), c.end[1] - c.live.getAttribute('y1')) < a.g.sp * .8) return;
+      inkAdd(C, { t: 'line', a: { m: a.m, fx: a.fx, fy: a.fy }, b: { m: b.m, fx: b.fx, fy: b.fy }, c: inkState.color, w: .25, arrow: c.tool === 'arrow' });
+      return;
+    }
+    inkStroke(C, c.svg, c.pts, c.tool);
+  };
+  el.addEventListener('pointerup', up, true);
+  el.addEventListener('pointercancel', () => { if (cur?.live) cur.live.remove(); cur = null; }, true);
+  el.addEventListener('click', e => { if (inkState.on) { e.stopPropagation(); e.preventDefault(); } }, true);
+}
+function inkTarget(C) {
+  const layer = inkState.layer === 'team' && inkCanShare() ? 'team' : 'mine';
+  const slId = inkState.scope === 'setlist' ? C.slId : null;
+  return { layer, id: InkStore.docId(C.songId, slId), meta: { songId: C.songId, slId: slId || null } };
+}
+function inkCanShare() { return canEdit() && !(Store.mode === 'online' && Store.inkDenied); }
+function inkCommit(T, items) {
+  inkUndo.push({ ...T, before: InkStore.get(T.layer, T.id) });
+  if (inkUndo.length > 60) inkUndo.shift();
+  InkStore.set(T.layer, T.id, items, T.meta);
+  inkRepaintAll(); inkBarSync();
+}
+function inkAdd(C, item) { const T = inkTarget(C); item.id = uid(); item.at = Date.now(); inkCommit(T, [...InkStore.get(T.layer, T.id), item]); return T; }
+/* 손글씨: 짧은 시간 안에 가까이 이어 쓴 획은 한 묶음 → 모양이 그대로 유지 */
+function inkStroke(C, svg, pts, tool) {
+  const a = anchorAt(C.geo, svg, pts[0][0], pts[0][1]); if (!a) return;
+  const T = inkTarget(C), items = InkStore.get(T.layer, T.id);
+  const st = { t: tool, c: inkState.color, w: tool === 'hl' ? 1.1 : .22 };
+  const L = inkLast, now = Date.now();
+  if (L && L.id === T.id && L.layer === T.layer && now - L.at < 1600 && L.el === C.el) {
+    const g = items.find(x => x.id === L.itemId), P = g && posOf(C.geo, g);
+    if (P && P.m.svg === svg) {
+      const near = pts.some(([x, y]) => Math.abs(x - L.x) < P.m.sp * 6 + (L.w || 0) && Math.abs(y - L.y) < P.m.sp * 5);
+      if (near) {
+        const s = P.m.sp, ng = { ...g, s: [...g.s, { ...st, p: pts.map(([x, y]) => [r3((x - P.x) / s), r3((y - P.y) / s)]) }] };
+        inkUndo.push({ ...T, before: items });
+        InkStore.set(T.layer, T.id, items.map(x => x.id === g.id ? ng : x), T.meta);
+        inkLast = { ...L, at: now, x: pts[pts.length - 1][0], y: pts[pts.length - 1][1] };
+        inkRepaintAll(); inkBarSync(); return;
+      }
+    }
+  }
+  const s = a.g.sp, P = posOf(C.geo, a);
+  const item = { t: 'g', m: a.m, fx: a.fx, fy: a.fy, s: [{ ...st, p: pts.map(([x, y]) => [r3((x - P.x) / s), r3((y - P.y) / s)]) }] };
+  inkAdd(C, item);
+  inkLast = { ...T, el: C.el, itemId: item.id, at: now, x: pts[pts.length - 1][0], y: pts[pts.length - 1][1] };
+}
+function inkText(C, svg, p) {
+  const T = inkTarget(C), items = InkStore.get(T.layer, T.id);
+  const hit = C.hits.find(h => h.item.t === 'text' && h.layer === T.layer && h.id === T.id && h.svg === svg && p.x >= h.box[0] - 4 && p.x <= h.box[2] + 4 && p.y >= h.box[1] - 4 && p.y <= h.box[3] + 4);
+  if (hit) {
+    const v = prompt('메모 수정 (비우면 삭제)', hit.item.text); if (v == null) return;
+    inkCommit(T, v.trim() ? items.map(x => x.id === hit.item.id ? { ...x, text: v.trim() } : x) : items.filter(x => x.id !== hit.item.id));
+    return;
+  }
+  const v = prompt(T.layer === 'team' ? '팀에 공유할 메모' : '메모 (이 기기에만 저장)'); if (!v || !v.trim()) return;
+  const a = anchorAt(C.geo, svg, p.x, p.y); if (!a) return;
+  inkAdd(C, { t: 'text', m: a.m, fx: a.fx, fy: a.fy, text: v.trim(), c: inkState.color, z: 1.7 });
+}
+function inkErase(C, svg, p) {
+  const T = inkTarget(C);
+  const hit = C.hits.find(h => h.svg === svg && h.layer === T.layer && (h.box
+    ? p.x >= h.box[0] - 4 && p.x <= h.box[2] + 4 && p.y >= h.box[1] - 4 && p.y <= h.box[3] + 4
+    : h.pts.some(([x, y], i) => Math.hypot(x - p.x, y - p.y) < h.r || (i && distSeg(p, h.pts[i - 1], [x, y]) < h.r * .7))));
+  if (!hit) return;
+  const items = InkStore.get(hit.layer, hit.id);
+  inkUndo.push({ layer: hit.layer, id: hit.id, meta: { songId: C.songId, slId: hit.id.includes('__') ? C.slId : null }, before: items });
+  InkStore.set(hit.layer, hit.id, items.filter(x => x.id !== hit.item.id), { songId: C.songId, slId: hit.id.includes('__') ? C.slId : null });
+  inkRepaintAll(); inkBarSync();
+}
+function distSeg(p, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((p.x - a[0]) * dx + (p.y - a[1]) * dy) / L));
+  return Math.hypot(p.x - a[0] - t * dx, p.y - a[1] - t * dy);
+}
+function inkRepaintAll() { $$('.score').forEach(el => el._ink && el._ink.paint()); }
+
+/* 필기 도구 막대 */
+function inkMode(on) {
+  inkState.on = !!on;
+  document.body.classList.toggle('ink-on', inkState.on);
+  let bar = $('#inkBar');
+  if (!inkState.on) { bar?.remove(); inkLast = null; $$('.inkbtn').forEach(b => b.classList.remove('on')); return; }
+  if (!bar) { bar = document.createElement('div'); bar.className = 'inkbar'; bar.id = 'inkBar'; document.body.appendChild(bar); }
+  $$('.inkbtn').forEach(b => b.classList.add('on'));
+  const share = inkCanShare();
+  if (!share) inkState.layer = 'mine';
+  bar.innerHTML = `<div class="ibrow">${INK_TOOLS.map(([k, n, g]) => `<button class="ibt" data-tool="${k}"><i>${g}</i>${n}</button>`).join('')}</div>
+    <div class="ibrow ib2">
+      <div class="ibcol">${INK_COLORS.map(c => `<button class="ibc" data-col="${c}" style="--c:${c}" aria-label="색"></button>`).join('')}</div>
+      <div class="ibseg" title="저장 위치"><button data-layer="mine">내 기기</button>${share ? '<button data-layer="team">팀 공유</button>' : ''}</div>
+      <div class="ibseg" title="붙일 곳"><button data-scope="song">곡</button><button data-scope="setlist">이 콘티</button></div>
+      <button class="ibx" id="ibFinger" title="손가락으로 그리기">✋</button>
+      <button class="ibx" id="ibUndo" aria-label="되돌리기">↶</button>
+      <button class="ibdone" id="ibDone">완료</button>
+    </div>
+    <div class="ibhint" id="ibHint"></div>`;
+  bar.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => { inkState.tool = b.dataset.tool; inkLast = null; saveInkPrefs(); inkBarSync(); });
+  bar.querySelectorAll('[data-col]').forEach(b => b.onclick = () => { inkState.color = b.dataset.col; inkLast = null; saveInkPrefs(); inkBarSync(); });
+  bar.querySelectorAll('[data-layer]').forEach(b => b.onclick = () => { inkState.layer = b.dataset.layer; inkLast = null; saveInkPrefs(); inkBarSync(); });
+  bar.querySelectorAll('[data-scope]').forEach(b => b.onclick = () => { inkState.scope = b.dataset.scope; inkLast = null; saveInkPrefs(); inkBarSync(); });
+  $('#ibFinger').onclick = () => { inkState.finger = !inkState.finger; saveInkPrefs(); inkBarSync(); toast(inkState.finger ? '손가락으로 그려요 · 스크롤은 [완료] 후에' : '손가락은 스크롤, 펜으로만 그려요'); };
+  $('#ibUndo').onclick = () => { const u = inkUndo.pop(); if (!u) return; InkStore.set(u.layer, u.id, u.before, u.meta); inkLast = null; inkRepaintAll(); inkBarSync(); };
+  $('#ibDone').onclick = () => inkMode(false);
+  inkBarSync();
+}
+function inkBarSync() {
+  const bar = $('#inkBar'); if (!bar) return;
+  bar.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === inkState.tool));
+  bar.querySelectorAll('[data-col]').forEach(b => b.classList.toggle('on', b.dataset.col === inkState.color));
+  bar.querySelectorAll('[data-layer]').forEach(b => b.classList.toggle('on', b.dataset.layer === inkState.layer));
+  bar.querySelectorAll('[data-scope]').forEach(b => b.classList.toggle('on', b.dataset.scope === inkState.scope));
+  $('#ibFinger').classList.toggle('on', inkState.finger);
+  $('#ibUndo').disabled = !inkUndo.length;
+  bar.classList.toggle('team', inkState.layer === 'team');
+  $('#ibHint').textContent = (inkState.layer === 'team' ? '📌 팀 전체에 공유돼요' : '🔒 이 기기에만 저장돼요') + ' · '
+    + (inkState.scope === 'song' ? '이 곡이 나오는 모든 콘티에 보여요' : '이 콘티에서만 보여요')
+    + (inkState.finger ? '' : ' · 손가락은 스크롤');
+}
+
 /* 콘티 보기·PDF 공통: 표시 방식, 절 흐리게/숨기기 적용 */
 function setlistScoreArgs(song, it, forPdf, po) {
   const st = Settings.get();
@@ -3023,7 +3379,7 @@ function svgToCanvas(svg, scale = 3) {
   });
 }
 /* ---------- PDF 레이아웃 (미리보기와 저장이 같은 결과) ---------- */
-const PDF_DEF = { scale: 0, perLine: 0, lyric: 13, chord: 12, gap: 1, header: 1, margin: 12, newPage: true, showForm: true, showMemo: true };
+const PDF_DEF = { scale: 0, perLine: 0, lyric: 13, chord: 12, gap: 1, header: 1, margin: 12, newPage: true, showForm: true, showMemo: true, inkMine: true, inkTeam: true };
 function pdfOpts(slId) {
   const st = Settings.get(), o = { ...PDF_DEF, ...(st.pdfOpts || {}) };
   if (!o.scale) o.scale = getZoom();
@@ -3057,7 +3413,8 @@ async function buildPdfPages(sl, o, quality = 3, isStale) {
     if (song.abc) {
       stage.innerHTML = '<div></div>'; const el = stage.firstChild;
       const po = songPo(o, i);
-      renderScore(el, ...setlistScoreArgs(song, it, true, po));
+      const tune = renderScore(el, ...setlistScoreArgs(song, it, true, po));
+      if (o.inkMine || o.inkTeam) inkAttach(el, tune, song.id, sl.id, { export: true, show: { mine: !!o.inkMine, team: !!o.inkTeam } });
       for (const svg of el.querySelectorAll('svg')) {
         const c = await svgToCanvas(svg, quality);
         if (c.height < 8) continue;
@@ -3224,6 +3581,8 @@ function viewPdfPreview() {
           <label class="check"><input type="checkbox" id="oNew" ${o.newPage ? 'checked' : ''}> 곡마다 새 페이지</label>
           <label class="check"><input type="checkbox" id="oForm" ${o.showForm ? 'checked' : ''}> 송폼 표시</label>
           <label class="check"><input type="checkbox" id="oMemo" ${o.showMemo ? 'checked' : ''}> 메모 표시</label>
+          <label class="check"><input type="checkbox" id="oInkMine" ${o.inkMine ? 'checked' : ''}> 내 필기</label>
+          <label class="check"><input type="checkbox" id="oInkTeam" ${o.inkTeam ? 'checked' : ''}> 팀 공유 메모</label>
         </div>
       </div>
       ${items.length ? `<div class="songadj"><div class="ghead">곡별 조정</div>${items.map(x => `<div class="sarow"><span class="num">${x.i + 1}</span><b>${esc(x.song.title)}</b>
@@ -3276,6 +3635,8 @@ function viewPdfPreview() {
   $('#oNew').onchange = e => { o.newPage = e.target.checked; redraw(); };
   $('#oForm').onchange = e => { o.showForm = e.target.checked; redraw(); };
   $('#oMemo').onchange = e => { o.showMemo = e.target.checked; redraw(); };
+  $('#oInkMine').onchange = e => { o.inkMine = e.target.checked; redraw(); };
+  $('#oInkTeam').onchange = e => { o.inkTeam = e.target.checked; redraw(); };
   $$('[data-sper]').forEach(sel => sel.onchange = () => { const i = +sel.dataset.sper; if (sel.value === 'custom') return; o.songs[i] = { ...(o.songs[i] || {}) }; delete o.songs[i].breaks; sel.querySelector('[value=custom]')?.remove(); if (sel.value === '') delete o.songs[i].perLine; else o.songs[i].perLine = +sel.value; redraw(); });
   const openLy = i => openLayoutEditor(sl, o, i, () => {
     const sel = $(`[data-sper="${i}"]`);
