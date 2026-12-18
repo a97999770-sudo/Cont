@@ -418,6 +418,7 @@ body.nb-open #toast{bottom:calc(env(safe-area-inset-bottom) + 220px)}
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyBDdJ_V5WwUO2vzHK_dYOjyG3L72W62s4M",
   authDomain: "conti-b8d7a.firebaseapp.com",
+  databaseURL: "https://conti-b8d7a-default-rtdb.asia-southeast1.firebasedatabase.app",
   projectId: "conti-b8d7a",
   storageBucket: "conti-b8d7a.firebasestorage.app",
   messagingSenderId: "1040002343669",
@@ -504,9 +505,33 @@ const Store = {
     try { db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) }); }
     catch { db = F.getFirestore(app); }
     this.fb = { F, Au, db, auth };
+    // 라이브 신호·접속자는 더 빠른 Realtime Database로 (없으면 Firestore로 대신)
+    if (cfg.databaseURL) {
+      try { const D = await import(base + 'firebase-database.js'); this.rt = { D, db: D.getDatabase(app) }; }
+      catch (e) { console.warn('RTDB 사용 불가', e); this.rt = null; }
+    }
+  },
+  rtRef(path) { const { D, db } = this.rt; return D.ref(db, path); },
+  liveMap: {}, presence: {},
+  /* 라이브 상태 저장 (빠른 경로 우선) */
+  setLive(id, live) {
+    const v = clone(live || { on: false });
+    if (this.mode === 'online' && this.rt && this.team) {
+      this.liveMap = { ...this.liveMap, [id]: v };
+      this.rt.D.set(this.rtRef(`live/${this.team}/${id}`), v).catch(e => { console.warn(e); this.patch('setlists', id, { live: v }); });
+    } else this.patch('setlists', id, { live: v });
+  },
+  liveOf(id) { return this.mode === 'online' && this.rt ? (this.liveMap?.[id] || null) : (this.get('setlists', id)?.live || null); },
+  /* 접속 표시: 연결되면 내 자리 표시, 끊기면 서버가 자동으로 지움 */
+  setPresence(extra) {
+    if (!(this.mode === 'online' && this.rt && this.team && this.user)) return;
+    const { D } = this.rt, me = this.members.find(m => m.uid === this.user.uid) || {};
+    D.set(this.rtRef(`presence/${this.team}/${this.user.uid}`), { name: me.name || Settings.get().myName || '', role: this.role || '', at: extra?.at ?? '', ts: Date.now() }).catch(() => {});
   },
   closeTeam() {
     this.unsubs.forEach(u => { try { u(); } catch {} }); this.unsubs = [];
+    if (this.rt && this.team && this.user) { try { this.rt.D.remove(this.rtRef(`presence/${this.team}/${this.user.uid}`)); } catch {} }
+    this.liveMap = {}; this.presence = {};
     this.team = ''; this.teamInfo = null; this.members = []; this.role = null;
     this.data = { songs: [], setlists: [] };
   },
@@ -537,6 +562,15 @@ const Store = {
         this.data[c] = snap.docs.map(d => ({ ...d.data(), id: d.id })); this.onChange(c);
       }))
     ]);
+    if (this.rt) {
+      const { D } = this.rt;
+      this.unsubs.push(D.onValue(this.rtRef(`live/${tid}`), snap => { this.liveMap = snap.val() || {}; this.onChange('live'); }, e => console.warn('live', e)));
+      this.unsubs.push(D.onValue(this.rtRef(`presence/${tid}`), snap => { this.presence = snap.val() || {}; this.onChange('presence'); }, e => console.warn('presence', e)));
+      this.unsubs.push(D.onValue(this.rtRef('.info/connected'), snap => {
+        if (snap.val() !== true || this.team !== tid) return;
+        D.onDisconnect(this.rtRef(`presence/${tid}/${me}`)).remove().then(() => this.setPresence({ at: state.view === 'setlist-view' ? state.id : '' })).catch(() => {});
+      }));
+    }
     this.onChange('open');
   },
   async myTeams() {
@@ -1608,8 +1642,15 @@ const state = { view: 'setlists', id: null, q: '' };
 let editor = null; // 현재 편집 중인 초안
 let viewHook = null; // 열려 있는 화면에 실시간 변경을 전달
 let perfWake = null;
-let presenceHook = null;
-const onlineMembers = () => Store.members.filter(m => m.lastSeen && Date.now() - m.lastSeen < 95e3).sort((a, b) => ['leader', 'keys', 'member'].indexOf(a.role) - ['leader', 'keys', 'member'].indexOf(b.role));
+let presenceHook = null, liveHook = null;
+const ROLE_ORDER = ['leader', 'keys', 'member'];
+function onlineMembers() {
+  let list;
+  if (Store.rt) list = Object.entries(Store.presence || {}).map(([uid, p]) => { const m = Store.members.find(x => x.uid === uid) || {}; return { uid, name: m.name || p.name, role: m.role || p.role, at: p.at || '' }; });
+  else list = Store.members.filter(m => m.lastSeen && Date.now() - m.lastSeen < 95e3);
+  return list.sort((a, b) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role));
+}
+const isOnline = uid => onlineMembers().some(m => m.uid === uid);
 function markLiveSeen(id, at) { if (!at) return; try { const v = JSON.parse(sessionStorage.getItem('conti.liveSeen') || '{}'); v[id] = at; sessionStorage.setItem('conti.liveSeen', JSON.stringify(v)); } catch {} }
 function liveSeen(id) { try { return JSON.parse(sessionStorage.getItem('conti.liveSeen') || '{}')[id] || 0; } catch { return 0; } }
 /* 접속 신호: 45초마다, 화면을 옮길 때마다 내 멤버 정보에 시각과 보고 있는 콘티를 기록 */
@@ -1618,6 +1659,7 @@ function heartbeat(force) {
   if (Store.mode !== 'online' || !Store.team || !Store.user || document.hidden) return;
   if (!force && Date.now() - lastBeat < 40e3) return;
   lastBeat = Date.now();
+  if (Store.rt) { Store.setPresence({ at: state.view === 'setlist-view' ? state.id : '' }); return; }
   const { F } = Store.fb;
   F.updateDoc(Store.teamDoc('members', Store.user.uid), { lastSeen: Date.now(), at: state.view === 'setlist-view' ? state.id : '' }).catch(() => {});
 }
@@ -1627,8 +1669,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) hear
 function checkLiveStart() {
   if (!Store.team && Store.mode === 'online') return;
   const me = Store.user?.uid || 'local';
-  const L = Store.data.setlists.find(x => x.live?.on && x.live.startedAt && Date.now() - x.live.startedAt < 8 * 3600e3 && x.live.byUid !== me && x.live.startedAt > liveSeen(x.id));
-  if (!L) return;
+  const L0 = Store.data.setlists.map(x => ({ x, live: Store.liveOf(x.id) })).find(({ x, live }) => live?.on && live.startedAt && Date.now() - live.startedAt < 8 * 3600e3 && live.byUid !== me && live.startedAt > liveSeen(x.id));
+  if (!L0) return;
+  const L = { ...L0.x, live: L0.live };
   if (state.view === 'setlist-view' && state.id === L.id && document.body.classList.contains('perf')) { markLiveSeen(L.id, L.live.startedAt); return; }
   markLiveSeen(L.id, L.live.startedAt);
   const join = () => { state.autoPerf = true; go('setlist-view', L.id); };
@@ -1654,7 +1697,7 @@ function leavePerf() {
 }
 
 function go(view, id = null, ret = null) {
-  state.view = view; state.id = id; state.ret = ret; editor = null; rerenderScores = null; viewHook = null; presenceHook = null;
+  state.view = view; state.id = id; state.ret = ret; editor = null; rerenderScores = null; viewHook = null; presenceHook = null; liveHook = null;
   $('#liveInvite')?.remove();
   leavePerf();
   document.body.classList.remove('nb-open', 'live-on');
@@ -1681,7 +1724,8 @@ Store.onChange = (what) => {
   if (what === 'me') toast(`내 역할이 「${ROLE_NAME[Store.role]}」(으)로 바뀌었어요`);
   if ((what === 'members' || what === 'presence') && presenceHook) presenceHook();
   if (what === 'open') heartbeat(true);
-  if (what === 'setlists' || what === 'open') setTimeout(checkLiveStart, 0);
+  if (what === 'setlists' || what === 'open' || what === 'live') setTimeout(checkLiveStart, 0);
+  if (what === 'live' && liveHook) liveHook();
   if (['setlists', 'songs'].includes(state.view) || (state.view === 'settings' && ['members', 'team', 'me'].includes(what))) render();
   else if (what === 'setlists' && viewHook) viewHook();
 };
@@ -2426,6 +2470,7 @@ function viewSetlistView() {
   };
   const blocks = $('#blocks');
   const cur = clone(sl); // 이 화면에서 송폼을 바로 고치고 저장
+  cur.live = Store.liveOf(sl.id);
   blocks.innerHTML = (cur.items || []).map((it, i) => {
     const song = Store.get('songs', it.songId);
     if (!song) return `<div class="songblock"><span class="num">${i + 1}</span> (삭제된 곡)</div>`;
@@ -2509,7 +2554,7 @@ function viewSetlistView() {
   const mkMsg = (text, extra = {}) => ({ text, at: Date.now(), by: me(), uid: myUid(), ...extra });
   function pushLive(patch) {
     cur.live = { ...(cur.live || {}), ...patch, at: Date.now(), by: me() };
-    Store.patch('setlists', cur.id, { live: cur.live }); updateLive(null, true);
+    Store.setLive(cur.id, cur.live); updateLive(null, true);
   }
   function setLive(i, j) { pushLive({ on: true, i, j }); }
   /* 송폼 라벨 → 곡에 지정된 구간(마디 범위) */
@@ -2572,6 +2617,7 @@ function viewSetlistView() {
   }
   function handleMsg(m) {
     const mine = m.uid && m.uid === myUid();
+    if (m.kind === 'key' && !mine && cur.items[m.i] && m.key && cur.items[m.i].key !== m.key) { cur.items[m.i].key = m.key; renderOne(m.i); updateMeta(m.i); }
     if (perfOn()) perfAlert(m, mine); else if (!mine) showLiveMsg(m);
     if (mine) return;
     lastMsg = m;
@@ -2627,7 +2673,7 @@ function viewSetlistView() {
     mnu.querySelectorAll('[data-lv]').forEach(b => b.onclick = () => liveAction(b.dataset.lv));
     mnu.querySelector('#pmSend').onclick = () => { const t = mnu.querySelector('#pmTxt').value.trim(); if (t) { pushLive({ on: true, msg: mkMsg(t, { kind: 'cmd', i: cur.live?.i }) }); mnu.remove(); } };
     mnu.querySelector('#pmClose').onclick = () => mnu.remove();
-    mnu.querySelector('#pmEnd').onclick = () => { if (confirm('라이브를 종료할까요?')) { cur.live = { ...(cur.live || {}), on: false }; Store.patch('setlists', cur.id, { live: cur.live }); updateLive(null, true); perfNow(); mnu.remove(); } };
+    mnu.querySelector('#pmEnd').onclick = () => { if (confirm('라이브를 종료할까요?')) { cur.live = { ...(cur.live || {}), on: false }; Store.setLive(cur.id, cur.live); updateLive(null, true); perfNow(); mnu.remove(); } };
   }
   async function enterPerf() {
     document.body.classList.add('perf');
@@ -2650,7 +2696,7 @@ function viewSetlistView() {
   }
   function exitPerf() {
     if (liveOn()) markLiveSeen(cur.id, cur.live.startedAt);
-    if (canEdit() && liveOn() && confirm('라이브도 종료할까요?\n(취소하면 라이브는 계속돼요)')) { cur.live = { ...(cur.live || {}), on: false }; Store.patch('setlists', cur.id, { live: cur.live }); }
+    if (canEdit() && liveOn() && confirm('라이브도 종료할까요?\n(취소하면 라이브는 계속돼요)')) { cur.live = { ...(cur.live || {}), on: false }; Store.setLive(cur.id, cur.live); }
     leavePerf(); updateLive(null, true); rerenderScores && rerenderScores();
   }
   let seenMsg = cur.live?.msg?.at || 0;
@@ -2710,10 +2756,10 @@ function viewSetlistView() {
       it.key = shiftKey(it.key || song?.key, a === 'ku' ? 1 : -1);
       Store.patch('setlists', cur.id, { items: cur.items });
       renderOne(L.i); updateMeta(L.i); updateLive(cur.live, true);
-      pushLive({ msg: mkMsg(`키 ${a === 'ku' ? '업' : '다운'} → ${it.key}`, { kind: 'cmd', i: L.i }) });
+      pushLive({ msg: mkMsg(`키 ${a === 'ku' ? '업' : '다운'} → ${it.key}`, { kind: 'key', i: L.i, key: it.key }) });
       return;
     }
-    if (a === 'end') { if (confirm('라이브를 종료할까요?')) { cur.live = { ...(cur.live || {}), on: false }; Store.patch('setlists', cur.id, { live: cur.live }); updateLive(null, true); } return; }
+    if (a === 'end') { if (confirm('라이브를 종료할까요?')) { cur.live = { ...(cur.live || {}), on: false }; Store.setLive(cur.id, cur.live); updateLive(null, true); } return; }
     if (a === 'msg') {
       const m = document.createElement('div'); m.className = 'modal';
       const presets = ['C 한 번 더', '후렴 반복', '브릿지로', '처음부터', '키 업', '천천히', '빠르게', '조용히', '마무리', '기도 반주'];
@@ -2746,7 +2792,11 @@ function viewSetlistView() {
       Object.assign(c, x); drawForm(i); renderOne(i); updateMeta(i);
       const b = $(`[data-blk="${i}"]`); if (b) { b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash'); }
     });
-    const prev = cur.live; cur.live = n.live || null;
+    if (!Store.rt) { const prev = cur.live; cur.live = n.live || null; if (JSON.stringify(prev) !== JSON.stringify(cur.live)) updateLive(prev); }
+  };
+  // 라이브 신호 (Realtime Database) — 받자마자 반영
+  liveHook = () => {
+    const prev = cur.live; cur.live = Store.liveOf(cur.id);
     if (JSON.stringify(prev) !== JSON.stringify(cur.live)) updateLive(prev);
   };
   updateLive();
@@ -3027,7 +3077,7 @@ function teamCards() {
     </div>
     <div class="card"><h3>팀원 ${members.length}명</h3>
       <p class="hint">인도자: 모든 권한·팀원 관리 · 메인건반: 곡·콘티 편집과 라이브 진행 · 팀원: 보기</p>
-      ${members.map(m => `<div class="mrow"><span class="odot ${m.lastSeen && Date.now() - m.lastSeen < 95e3 ? 'on' : ''}"></span><div class="nm"><b>${esc(m.name || '(이름 없음)')}</b>${m.uid === me?.uid ? ' (나)' : ''}<small>${m.lastSeen && Date.now() - m.lastSeen < 95e3 ? '접속 중' : m.lastSeen ? agoText(m.lastSeen) + ' 접속' : ''}</small></div>
+      ${members.map(m => `<div class="mrow"><span class="odot ${isOnline(m.uid) ? 'on' : ''}"></span><div class="nm"><b>${esc(m.name || '(이름 없음)')}</b>${m.uid === me?.uid ? ' (나)' : ''}<small>${isOnline(m.uid) ? '접속 중' : m.lastSeen ? agoText(m.lastSeen) + ' 접속' : ''}</small></div>
         ${lead && m.uid !== me?.uid ? `<select data-role="${m.uid}">${['leader', 'keys', 'member'].map(r => `<option value="${r}" ${m.role === r ? 'selected' : ''}>${ROLE_NAME[r]}</option>`).join('')}</select>
           <button class="btn sm danger" data-kick="${m.uid}" aria-label="내보내기">✕</button>` : `<span class="rolechip">${ROLE_NAME[m.role] || ''}</span>`}</div>`).join('')}
     </div>`;
