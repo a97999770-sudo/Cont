@@ -373,6 +373,25 @@ body.nb-open #toast{bottom:calc(50vh + 12px)}
 .notebar .nb-ly,.notebar .nb-sec{border-top:0;padding-top:0;margin-top:0}
 body.nb-open main{padding-bottom:240px}
 body.nb-open #toast{bottom:calc(env(safe-area-inset-bottom) + 220px)}
+.kgrid{grid-template-columns:repeat(6,minmax(0,1fr))}
+.nbhint{font-size:11.5px;color:var(--sub);margin:8px 2px 0;line-height:1.45}
+#nbJoin.on{background:var(--pri-soft);border-color:#a5b4fc;color:var(--pri)}
+.who-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px;align-items:center}
+.who-row:empty{display:none}
+.whol{font-size:12px;font-weight:800;color:var(--sub);margin-right:2px}
+.whop{display:inline-flex;align-items:center;gap:5px;background:#f1f5f9;border-radius:999px;padding:4px 10px 4px 8px;font-size:12.5px;font-weight:700;animation:pop .3s var(--ease) both}
+.whop i{width:7px;height:7px;border-radius:50%;background:#94a3b8}
+.whop.here{background:#ecfdf5;color:#047857}.whop.here i{background:#10b981;box-shadow:0 0 0 3px rgba(16,185,129,.2)}
+.whop small{font-size:10.5px;color:var(--pri);font-weight:800}
+#liveBar .who{font-size:12px;font-weight:700;opacity:.9;flex:none}
+.pbtns{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;align-items:center}
+.pgo{border:0;background:rgba(255,255,255,.16);color:#fff;border-radius:8px;padding:5px 8px;font-size:12px;font-weight:700;cursor:pointer}
+.pwho{font-size:11px;opacity:.8;margin-left:auto}
+.odot{width:9px;height:9px;border-radius:50%;background:#cbd5e1;flex:none}
+.odot.on{background:#10b981;box-shadow:0 0 0 3px rgba(16,185,129,.2)}
+.liveinv{position:fixed;left:12px;right:12px;top:calc(var(--hdrh) + 10px);z-index:90;display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #fecdd3;border-radius:16px;padding:10px 12px;box-shadow:var(--sh2);animation:fadeUp .35s var(--ease) both;max-width:560px;margin:0 auto}
+.liveinv span{flex:1;font-size:14px}
+.liveinv b{color:#be123c}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -382,7 +401,7 @@ body.nb-open #toast{bottom:calc(env(safe-area-inset-bottom) + 220px)}
     <span class="status"><span class="dot" id="syncDot"></span><span id="syncTxt">연결 중…</span></span>
   </div>
   <div id="liveBar"><span class="dotl"></span><span class="txt" id="liveTxt">LIVE</span>
-    <label><input type="checkbox" id="liveFollow"> 따라가기</label></div>
+    <span id="liveWho" class="who"></span></div>
   <nav class="tabs">
     <button data-tab="setlists" class="on"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18M8 15h3"/></svg>콘티</button>
     <button data-tab="songs"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>곡 라이브러리</button>
@@ -509,7 +528,11 @@ const Store = {
         if (r !== this.role) { this.role = r; this.onChange('me'); }
       }),
       sub(F.doc(db, 'teams', tid), d => { this.teamInfo = d.exists() ? { ...d.data(), id: d.id } : null; this.onChange('team'); }),
-      sub(F.collection(db, 'teams', tid, 'members'), snap => { this.members = snap.docs.map(d => ({ ...d.data(), uid: d.id })); this.onChange('members'); }),
+      sub(F.collection(db, 'teams', tid, 'members'), snap => {
+        this.members = snap.docs.map(d => ({ ...d.data(), uid: d.id }));
+        const sig = JSON.stringify(this.members.map(m => [m.uid, m.role, m.name]).sort());
+        this.onChange(sig !== this.memberSig ? 'members' : 'presence'); this.memberSig = sig; // 접속 신호만 바뀐 경우 화면 전체를 다시 그리지 않음
+      }),
       ...['songs', 'setlists'].map(c => sub(F.collection(db, 'teams', tid, c), snap => {
         this.data[c] = snap.docs.map(d => ({ ...d.data(), id: d.id })); this.onChange(c);
       }))
@@ -992,6 +1015,7 @@ function stepPitch(letter, oct, dir) {
   const L = LETTERS[i];
   return o >= 1 ? [L.toLowerCase(), "'".repeat(o - 1)] : [L, ','.repeat(-o)];
 }
+function hasTie(token) { const m = String(token || '').match(NOTE_RE); return !!(m && m[6].startsWith('-')); }
 function dotState(token) { // 0: 점 없음, 1: 점 1개, 2: 점 2개
   const m = String(token || '').match(NOTE_RE); if (!m) return 0;
   let [n, d] = parseLen(m[5]); const g = gcd(n, d); n /= g; let odd = n; while (odd % 2 === 0) odd /= 2;
@@ -1019,6 +1043,7 @@ function editNote(token, op) {
       break;
     }
     case 'rest': letter = 'z'; acc = ''; oct = ''; break;
+    case 'tie': if (isRest) return null; rest = rest.startsWith('-') ? rest.slice(1) : '-' + rest; break;
     case 'delete': return '';
     default: return null;
   }
@@ -1406,6 +1431,58 @@ function blankScore(key, meter, bars) {
   let body = lines.join('\n'); body = body.replace(/\|\s*$/, '|]');
   return `X:1\nM:${meter}\nL:1/8\nK:${key || 'C'}\n${body}\n`;
 }
+/* 마디선 직접 넣기 / 지우기 / 모자란 박자 쉼표로 채우기 */
+function splitBarAfter(abc, sel) {
+  const { next } = measureAt(abc, sel.start);
+  if (next && abc.slice(sel.end, next.s).trim() === '') return null; // 이미 바로 뒤가 마디선
+  return abc.slice(0, sel.end) + ' |' + abc.slice(sel.end);
+}
+function mergeNextBar(abc, sel) {
+  const { next } = measureAt(abc, sel.start);
+  if (!next) return { err: '뒤에 지울 마디선이 없어요' };
+  if (next.text.includes(']')) return { err: '마지막 마디예요 (끝세로줄은 지울 수 없어요)' };
+  return { abc: abc.slice(0, next.s) + ' ' + abc.slice(next.e) };
+}
+function measureFill(abc, pos) { // 선택 위치 마디의 [모자란 길이(온음표 단위), 넘친 길이]
+  let tune; try { tune = ABCJS.parseOnly(abc)[0]; } catch { return null; }
+  const mf = tune.getMeterFraction ? tune.getMeterFraction() : { num: 4, den: 4 };
+  let meter = mf.num / mf.den, sum = 0, hit = false, res = null;
+  const all = []; (tune.lines || []).forEach(L => (L.staff?.[0]?.voices?.[0] || []).forEach(e => all.push(e)));
+  for (const e of all) {
+    if (e.el_type === 'meter' && e.value?.[0]) meter = +e.value[0].num / +e.value[0].den;
+    else if (e.el_type === 'note') { sum += e.duration || 0; if (e.startChar <= pos && pos < e.endChar) hit = true; }
+    else if (e.el_type === 'bar') { if (hit) { res = { sum, meter }; break; } sum = 0; }
+  }
+  if (!res && hit) res = { sum, meter };
+  return res;
+}
+function fillMeasure(abc, sel) {
+  const f = measureFill(abc, sel.start); if (!f) return { err: '마디를 찾지 못했어요' };
+  const miss = f.meter - f.sum;
+  if (Math.abs(miss) < 1e-6) return { err: '이 마디는 박자가 맞아요' };
+  if (miss < 0) return { err: `이 마디는 ${+(-miss * 4).toFixed(2)}박 넘쳐요 — 음표를 짧게 하거나 「여기서 나누기」를 쓰세요` };
+  const Lm = abc.match(/^L:\s*(\d+)\/(\d+)/m), L = Lm ? +Lm[1] / +Lm[2] : 1 / 8;
+  const r = 'z' + lenText(miss / L);
+  const { next } = measureAt(abc, sel.start);
+  const at = next ? next.s : (musicSpan(abc).last?.e ?? abc.length);
+  return { abc: abc.slice(0, at).replace(/\s*$/, '') + ' ' + r + ' ' + abc.slice(at), beats: +(miss * 4).toFixed(2) };
+}
+/* 붙임줄이 바뀐 뒤 가사를 다시 배치 (이어지는 음표에는 "-") */
+function relayLyrics(oldAbc, newAbc) {
+  const om = lyricModel(oldAbc), nm = lyricModel(newAbc);
+  if (om.music.length !== nm.music.length || !om.verseCount) return newAbc;
+  nm.music.forEach((row, k) => {
+    const o = om.music[k];
+    row.verses = o.verses.map(v => {
+      const keep = o.slots.map((sl, i) => sl.cont ? null : (v || [])[i]).filter(t => t != null && t !== '_' && t !== '-');
+      const extra = (v || []).slice(o.slots.length).filter(t => t && t !== '*'); // 음표보다 많던 가사도 버리지 않음
+      const toks = [...keep, ...extra], d = distribute(toks, row.slots);
+      return d.res.concat(toks.slice(Math.min(d.need, toks.length)));
+    });
+  });
+  return serializeLyrics(nm, om.verseCount).trim() + '\n';
+}
+
 /* 박자 검사: 마디 길이가 박자표와 다른 마디 번호 (첫 못갖춘마디·마지막 마디·셋잇단 포함 마디는 제외) */
 function badMeasures(abc) {
   let tune; try { tune = ABCJS.parseOnly(abc)[0]; } catch { return []; }
@@ -1435,7 +1512,7 @@ function tokW(t) {
   const flush = () => { if (buf) { out.push(buf.replace(/~/g, ' ')); buf = ''; } };
   for (let i = 0; i < t.length; i++) {
     const ch = t[i];
-    if (ch === '\\' && t[i + 1] === '-') { buf += '-'; i++; continue; }
+    if (ch === '\\' && t[i + 1] === '-') { if (!buf) { out.push('-'); i++; continue; } buf += '-'; i++; continue; }
     if (/\s/.test(ch) || ch === '|') { flush(); continue; }
     if (ch === '-') { if (buf) { buf += '-'; flush(); } else if (t[i - 1] === '-') out.push('*'); continue; }
     if (ch === '_' || ch === '*') { flush(); out.push(ch); continue; }
@@ -1446,7 +1523,11 @@ function tokW(t) {
 /* 사람이 적은 문장 → 칸 토큰 (한글은 한 글자 = 한 칸, 띄어쓰기 무시) */
 function parseLyricInput(text) {
   const out = [];
-  String(text || '').split(/\s+/).filter(Boolean).forEach(w => {
+  // (사랑) 처럼 괄호로 묶으면 한 음표에 여러 글자
+  const groups = [];
+  text = String(text || '').replace(/\(([^)]*)\)/g, (_, g) => { groups.push(g.replace(/\s+/g, '')); return ` \u0000${groups.length - 1}\u0000 `; });
+  text.split(/\s+/).filter(Boolean).forEach(w => {
+    const gm = w.match(/^\u0000(\d+)\u0000$/); if (gm) { if (groups[+gm[1]]) out.push(groups[+gm[1]]); return; }
     let buf = '';
     const flush = () => { if (buf) { buf.split(/(?<=-)/).forEach(x => x && out.push(x)); buf = ''; } };
     for (const ch of w) {
@@ -1463,8 +1544,9 @@ function lyricText(tokens) {
   let s = '';
   tokens.forEach((t, i) => {
     const prev = tokens[i - 1];
+    const multi = x => x && x.length > 1 && HANGUL.test(x) && ![...x].some(c => !HANGUL.test(c));
     const glue = prev != null && HANGUL.test(prev) && prev.length === 1 && HANGUL.test(t) && t.length === 1;
-    s += (i && !glue ? ' ' : '') + t;
+    s += (i && !glue ? ' ' : '') + (multi(t) ? `(${t})` : t);
   });
   return s;
 }
@@ -1504,18 +1586,18 @@ function serializeLyrics(model, V) {
       rows.push(t);
     }
     let last = rows.length - 1; while (last >= 0 && !rows[last].length) last--;
-    for (let v = 0; v <= last; v++) out.push('w:' + rows[v].map(x => x || '*').join(' '));
+    for (let v = 0; v <= last; v++) out.push('w:' + rows[v].map(x => !x ? '*' : x === '-' ? '\\-' : x).join(' '));
   });
   return out.join('\n');
 }
 /* 입력 토큰을 칸에 배분 (붙임줄 이어진 음표는 '_') */
 function distribute(tokens, slots) {
   const res = []; let k = 0;
-  slots.forEach(sl => { if (sl.cont) res.push('_'); else res.push(k < tokens.length ? tokens[k++] : '*'); });
+  slots.forEach(sl => { if (sl.cont) res.push('-'); else res.push(k < tokens.length ? tokens[k++] : '*'); });
   return { res, need: slots.filter(x => !x.cont).length, given: tokens.length };
 }
 function displayTokens(verse, slots) {
-  const t = slots.map((sl, i) => sl.cont ? null : (verse || [])[i]).filter(x => x != null && x !== '_');
+  const t = slots.map((sl, i) => sl.cont ? null : (verse || [])[i]).filter(x => x != null && x !== '_' && x !== '-');
   while (t.length && (t[t.length - 1] === '*' || !t[t.length - 1])) t.pop();
   return t;
 }
@@ -1526,6 +1608,44 @@ const state = { view: 'setlists', id: null, q: '' };
 let editor = null; // 현재 편집 중인 초안
 let viewHook = null; // 열려 있는 화면에 실시간 변경을 전달
 let perfWake = null;
+let presenceHook = null;
+const onlineMembers = () => Store.members.filter(m => m.lastSeen && Date.now() - m.lastSeen < 95e3).sort((a, b) => ['leader', 'keys', 'member'].indexOf(a.role) - ['leader', 'keys', 'member'].indexOf(b.role));
+function markLiveSeen(id, at) { if (!at) return; try { const v = JSON.parse(sessionStorage.getItem('conti.liveSeen') || '{}'); v[id] = at; sessionStorage.setItem('conti.liveSeen', JSON.stringify(v)); } catch {} }
+function liveSeen(id) { try { return JSON.parse(sessionStorage.getItem('conti.liveSeen') || '{}')[id] || 0; } catch { return 0; } }
+/* 접속 신호: 45초마다, 화면을 옮길 때마다 내 멤버 정보에 시각과 보고 있는 콘티를 기록 */
+let beatT = null, lastBeat = 0;
+function heartbeat(force) {
+  if (Store.mode !== 'online' || !Store.team || !Store.user || document.hidden) return;
+  if (!force && Date.now() - lastBeat < 40e3) return;
+  lastBeat = Date.now();
+  const { F } = Store.fb;
+  F.updateDoc(Store.teamDoc('members', Store.user.uid), { lastSeen: Date.now(), at: state.view === 'setlist-view' ? state.id : '' }).catch(() => {});
+}
+setInterval(() => heartbeat(), 15e3);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) heartbeat(true); });
+/* 인도자가 라이브를 시작하면 모두 자동으로 그 콘티의 전체화면으로 */
+function checkLiveStart() {
+  if (!Store.team && Store.mode === 'online') return;
+  const me = Store.user?.uid || 'local';
+  const L = Store.data.setlists.find(x => x.live?.on && x.live.startedAt && Date.now() - x.live.startedAt < 8 * 3600e3 && x.live.byUid !== me && x.live.startedAt > liveSeen(x.id));
+  if (!L) return;
+  if (state.view === 'setlist-view' && state.id === L.id && document.body.classList.contains('perf')) { markLiveSeen(L.id, L.live.startedAt); return; }
+  markLiveSeen(L.id, L.live.startedAt);
+  const join = () => { state.autoPerf = true; go('setlist-view', L.id); };
+  if (['song-edit', 'setlist-edit'].includes(state.view)) { // 편집 중이면 강제로 옮기지 않고 알려만 줌
+    liveInvite(L, join); return;
+  }
+  toast(`${L.live.by || '인도자'}님이 「${L.title}」 라이브를 시작했어요`, 3500);
+  join();
+}
+function liveInvite(L, join) {
+  $('#liveInvite')?.remove();
+  const d = document.createElement('div'); d.id = 'liveInvite'; d.className = 'liveinv';
+  d.innerHTML = `<span><b>🔴 라이브 시작</b> ${esc(L.title || '')}</span><button class="btn sm pri">참여</button><button class="btn sm" aria-label="닫기">✕</button>`;
+  document.body.appendChild(d);
+  const [ok, no] = d.querySelectorAll('button');
+  ok.onclick = () => { d.remove(); join(); }; no.onclick = () => d.remove();
+}
 function leavePerf() {
   document.body.classList.remove('perf');
   ['#perfBox', '#perfMenu', '#perfX'].forEach(id => $(id)?.remove());
@@ -1534,7 +1654,8 @@ function leavePerf() {
 }
 
 function go(view, id = null, ret = null) {
-  state.view = view; state.id = id; state.ret = ret; editor = null; rerenderScores = null; viewHook = null;
+  state.view = view; state.id = id; state.ret = ret; editor = null; rerenderScores = null; viewHook = null; presenceHook = null;
+  $('#liveInvite')?.remove();
   leavePerf();
   document.body.classList.remove('nb-open', 'live-on');
   $('#liveCtl')?.remove(); $('#liveBar').classList.remove('on');
@@ -1546,6 +1667,7 @@ function go(view, id = null, ret = null) {
   app.classList.remove('enter'); void app.offsetWidth; app.classList.add('enter');
   clearTimeout(go._t); go._t = setTimeout(() => app.classList.remove('enter'), 900);
   render(); window.scrollTo(0, 0);
+  setTimeout(() => heartbeat(true), 300);
 }
 $$('nav.tabs button').forEach(b => b.onclick = () => go(b.dataset.tab));
 
@@ -1557,6 +1679,9 @@ Store.onChange = (what) => {
   document.body.classList.toggle('ro', !!Store.team && !canEdit());
   if (online && Store.team && what === 'me' && !Store.role) { toast('팀에서 나가졌어요'); Store.forgetTeam(Store.team); Store.closeTeam(); afterLogin(); return; }
   if (what === 'me') toast(`내 역할이 「${ROLE_NAME[Store.role]}」(으)로 바뀌었어요`);
+  if ((what === 'members' || what === 'presence') && presenceHook) presenceHook();
+  if (what === 'open') heartbeat(true);
+  if (what === 'setlists' || what === 'open') setTimeout(checkLiveStart, 0);
   if (['setlists', 'songs'].includes(state.view) || (state.view === 'settings' && ['members', 'team', 'me'].includes(what))) render();
   else if (what === 'setlists' && viewHook) viewHook();
 };
@@ -1694,6 +1819,7 @@ function viewSongEdit() {
             <button data-op="dot" id="dotBtn"><b>𝅘𝅥.</b><span id="dotLbl">점 없음</span></button>
             <button data-op="rest"><b>𝄽</b><span>쉼표로</span></button>
             <button data-op="delete" class="del"><b>🗑</b><span>삭제</span></button>
+            <button data-op="tie" id="tieBtn"><b>⌒</b><span id="tieLbl">이음줄</span></button>
           </div>
         </div>
         <div class="nbpane hidden" data-pane="struct">
@@ -1703,12 +1829,17 @@ function viewSongEdit() {
             <button data-st="split"><b>✂</b><span>나누기</span></button>
             <button data-st="addbar"><b>＋𝄀</b><span>마디 추가</span></button>
             <button data-st="delbar" class="del"><b>−𝄀</b><span>마디 삭제</span></button>
+            <button data-st="splitbar"><b>│</b><span>여기서 나누기</span></button>
+            <button data-st="mergebar"><b>⇥</b><span>다음과 합치기</span></button>
+            <button data-st="fillbar"><b>𝄽＋</b><span>쉼표로 채우기</span></button>
           </div>
+          <p class="nbhint">박자가 안 맞는 마디는 <b>여기서 나누기</b>로 마디선을 직접 넣거나, <b>다음과 합치기</b>로 마디선을 지워 맞추세요.</p>
         </div>
         <div class="nbpane hidden" data-pane="lyric">
           <div class="nb-ly">
             <select id="nbVerse" aria-label="절"></select>
             <input type="text" id="nbLy" placeholder="글자" autocomplete="off" enterkeyhint="next">
+            <button class="btn sm" id="nbJoin" title="여러 글자를 이 음표 하나에">한 칸</button>
             <button class="btn sm" id="nbPrev" aria-label="이전 음표">◀</button>
             <button class="btn sm" id="nbNext" aria-label="다음 음표">▶</button>
           </div>
@@ -1734,7 +1865,7 @@ function viewSongEdit() {
     </div>
     <div class="card ed">
       <h3>③ 가사 입력</h3>
-      <p class="hint">절을 고르고 줄마다 가사를 적으면 한 글자씩 음표에 나눠 붙어요. 띄어쓰기는 상관없고, 붙임줄로 이어진 음표는 자동으로 건너뛰어요. 빈 음표는 <b>*</b>로 비워 둘 수 있어요. 한 음표만 고칠 땐 악보에서 음표를 탭하세요.</p>
+      <p class="hint">절을 고르고 줄마다 가사를 적으면 한 글자씩 음표에 나눠 붙어요. 띄어쓰기는 상관없고, 이음줄로 이어지는 음표에는 자동으로 <b>-</b>가 들어가요. 빈 음표는 <b>*</b>, 한 음표에 두 글자는 <b>(사랑)</b>처럼 괄호로 묶으세요. 한 음표만 고칠 땐 악보에서 음표를 탭하세요.</p>
       <div class="chips" id="lyVerses"></div>
       <div id="lyLines" style="margin-top:6px"></div>
     </div>
@@ -1848,6 +1979,18 @@ function viewSongEdit() {
     if (op === 'before' || op === 'after') r = insertNote(s.abc, editor.sel, op);
     else if (op === 'split') r = splitNote(s.abc, editor.sel);
     else if (op === 'addbar') { const x = addMeasureAfter(s.abc, editor.sel.start); const len = restMeasure(s.abc).length; r = { abc: x.abc, sel: { start: x.sel, end: x.sel + len } }; }
+    else if (op === 'splitbar') {
+      const x = splitBarAfter(s.abc, editor.sel); if (!x) { toast('이미 바로 뒤에 마디선이 있어요'); return; }
+      s.abc = x; $('#sAbc').value = s.abc; drawScore(true); drawLyrics(); toast('여기서 마디를 나눴어요'); return;
+    }
+    else if (op === 'mergebar') {
+      const x = mergeNextBar(s.abc, editor.sel); if (x.err) { toast(x.err); return; }
+      s.abc = x.abc; $('#sAbc').value = s.abc; drawScore(true); drawLyrics(); toast('다음 마디와 합쳤어요'); return;
+    }
+    else if (op === 'fillbar') {
+      const x = fillMeasure(s.abc, editor.sel); if (x.err) { toast(x.err, 3500); return; }
+      s.abc = x.abc; $('#sAbc').value = s.abc; drawScore(true); drawLyrics(); toast(`쉼표 ${x.beats}박으로 채웠어요`); return;
+    }
     else if (op === 'delbar') {
       if (!confirm('이 마디를 지울까요? (가사는 직접 맞춰 주세요)')) return;
       s.abc = deleteMeasure(s.abc, editor.sel.start); $('#sAbc').value = s.abc; hideNoteBar(); drawScore(); drawLyrics(); toast('마디를 지웠어요'); return;
@@ -1879,9 +2022,12 @@ function viewSongEdit() {
     const token = s.abc.slice(start, end);
     const out = editNote(token, op);
     if (out == null) { toast('이 기호는 ABC 코드에서 직접 수정하세요'); return; }
+    const before = s.abc;
     s.abc = s.abc.slice(0, start) + out + s.abc.slice(end);
+    if (op === 'tie') { s.abc = relayLyrics(before, s.abc); }
     $('#sAbc').value = s.abc;
     if (op === 'delete') { hideNoteBar(); drawScore(); drawLyrics(); return; }
+    if (op === 'tie') { drawLyrics(); toast(hasTie(out) ? '이음줄을 넣었어요 — 이어지는 음표 가사는 「-」' : '이음줄을 뺐어요'); }
     editor.sel = { start, end: start + out.length };
     if (op === 'rest') drawLyrics();
     $('#noteLbl').textContent = '선택한 음표: ' + out.trim() + (editor.curM != null ? `  (${editor.curM + 1}마디)` : '');
@@ -1904,6 +2050,7 @@ function viewSongEdit() {
     $('#dotLbl').textContent = ['점 없음', '점 1개', '점 2개'][st];
     $('#dotBtn').classList.toggle('on', st > 0);
     $('#dotBtn b').textContent = ['♩', '♩.', '♩..'][st];
+    const tie = hasTie(tok); $('#tieBtn').classList.toggle('on', tie); $('#tieLbl').textContent = tie ? '이음줄 빼기' : '이음줄';
   };
   try { new MutationObserver(updateDot).observe($('#noteLbl'), { childList: true, characterData: true, subtree: true }); } catch {}
 
@@ -2029,7 +2176,8 @@ function viewSongEdit() {
   }
   function commitNoteLyric(advance) {
     const m = lyricModel(s.abc), f = findSlot(m); if (!f) return;
-    const toks = parseLyricInput($('#nbLy').value);
+    const raw = $('#nbLy').value;
+    const toks = editor.lyJoin && raw.trim() ? [raw.replace(/[\s()]+/g, '')] : parseLyricInput(raw);
     const v = (f.row.verses[editor.verse] = (f.row.verses[editor.verse] || []).slice());
     while (v.length < f.row.slots.length) v.push('*');
     if (toks.length <= 1) v[f.i] = toks[0] || '*';
@@ -2045,6 +2193,8 @@ function viewSongEdit() {
   $('#nbLy').onchange = () => commitNoteLyric(false);
   $('#nbNext').onclick = () => { if ($('#nbLy').value || findSlot(lyricModel(s.abc))) commitNoteLyric(true); else moveSel(1); };
   $('#nbPrev').onclick = () => moveSel(-1);
+  $('#nbJoin').onclick = () => { editor.lyJoin = !editor.lyJoin; $('#nbJoin').classList.toggle('on', editor.lyJoin); toast(editor.lyJoin ? '입력한 글자를 모두 이 음표 하나에 넣어요' : '한 글자씩 다음 음표로 넘어가요'); $('#nbLy').focus(); };
+  $('#nbJoin').classList.toggle('on', !!editor.lyJoin);
 
   let synth = null;
   function drawScore(keepSel) {
@@ -2251,6 +2401,7 @@ function viewSetlistView() {
         <label class="check"><input type="checkbox" id="optNew" ${s.pdfNewPage !== false ? 'checked' : ''}> 곡마다 새 페이지</label>
       </div>
       <div class="status-msg" id="pdfMsg"></div>
+      <div class="who-row" id="slWho"></div>
       <button class="btn block acc" id="liveBtn" style="margin-top:10px">▶ 시작 (전체화면)</button>
     </div>
     <div id="blocks"></div>`;
@@ -2394,8 +2545,9 @@ function viewSetlistView() {
     window.scrollTo({ top, behavior: 'smooth' });
   }
   /* 받은 사람 화면: 해당 구간 마디를 깜빡이며 그 위치로 스크롤 */
-  function flashSection(i, a, b, color) {
-    const el = $(`[data-score="${i}"]`); if (!el) { scrollToBlock(i); return; }
+  /* 해당 구간 마디를 깜빡임 (화면은 움직이지 않음). jump=true 일 때만 그 위치로 이동 */
+  function flashSection(i, a, b, color, jump) {
+    const el = $(`[data-score="${i}"]`); if (!el) { if (jump) scrollToBlock(i); return; }
     const NS = 'http://www.w3.org/2000/svg'; let firstY = null;
     $$('.flashm').forEach(r => r.remove());
     el.querySelectorAll('svg').forEach(svg => {
@@ -2409,6 +2561,7 @@ function viewSetlistView() {
         if (firstY == null) { const bb = r.getBoundingClientRect(); firstY = bb.top + scrollY; }
       }
     });
+    if (!jump) return;
     if (firstY != null) window.scrollTo({ top: Math.max(0, firstY - (perfOn() ? 70 : $('header.top').offsetHeight + 60)), behavior: 'smooth' });
     else scrollToBlock(i);
   }
@@ -2421,8 +2574,14 @@ function viewSetlistView() {
     const mine = m.uid && m.uid === myUid();
     if (perfOn()) perfAlert(m, mine); else if (!mine) showLiveMsg(m);
     if (mine) return;
-    if (m.i != null && m.a != null) flashSection(m.i, m.a, m.b, m.color);
-    else if (m.i != null && (perfOn() || Settings.get().liveFollow !== false)) scrollToBlock(m.i);
+    lastMsg = m;
+    if (m.i != null && m.a != null) flashSection(m.i, m.a, m.b, m.color, false); // 화면을 강제로 움직이지 않음
+  }
+  let lastMsg = null;
+  // 사용자가 직접 누를 때만 이동
+  function jumpTo(m) {
+    if (m && m.i != null && m.a != null) flashSection(m.i, m.a, m.b, m.color, true);
+    else if (m && m.i != null) scrollToBlock(m.i);
   }
 
   /* ---------- 전체화면 진행 모드 ---------- */
@@ -2438,6 +2597,7 @@ function viewSetlistView() {
     const box = $('#perfBox'); if (!box) return;
     box.querySelector('.pmsg').textContent = mine ? `보냄 ✓ ${m.text}` : m.text;
     box.querySelector('.pby').textContent = mine ? '' : (m.by || '');
+    $('#pGoMsg')?.classList.toggle('hidden', mine || m.i == null);
     box.classList.remove('hot', 'chk'); void box.offsetWidth;
     if (!mine) {
       box.classList.add(m.kind === 'check' ? 'chk' : 'hot');
@@ -2473,27 +2633,44 @@ function viewSetlistView() {
     document.body.classList.add('perf');
     const box = document.createElement('div'); box.className = 'perfbox'; box.id = 'perfBox';
     box.innerHTML = `<div class="pnow"></div><div class="pmsg">${canEdit() ? '알림 준비 완료' : '인도자의 알림이 여기에 떠요'}</div><div class="pby"></div>
+      <div class="pbtns"><button class="pgo" id="pGoNow">📍 현재 위치</button><button class="pgo hidden" id="pGoMsg">↓ 알림 위치</button><span class="pwho" id="pWho"></span></div>
       ${canEdit() ? '<button class="pmenu" id="pMenuBtn">명령 보내기 ▾</button>' : ''}`;
     document.body.appendChild(box);
     const x = document.createElement('button'); x.className = 'perfx'; x.id = 'perfX'; x.textContent = '✕'; x.setAttribute('aria-label', '전체화면 끝내기');
     document.body.appendChild(x); x.onclick = exitPerf;
     if ($('#pMenuBtn')) $('#pMenuBtn').onclick = openPerfMenu;
+    $('#pGoNow').onclick = () => { const L = cur.live; if (L && liveOn()) { const sg = Store.get('songs', cur.items[L.i]?.songId); const sec = L.j >= 0 ? secForLabel(sg, parseForm(cur.items[L.i].form)[L.j]) : null; sec ? flashSection(L.i, sec.start, sec.end, secColor(sec.label), true) : scrollToBlock(L.i); } };
+    $('#pGoMsg').onclick = () => jumpTo(lastMsg);
+    drawPresence();
     try { if (document.documentElement.requestFullscreen && !document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch {}
     try { if (navigator.wakeLock) perfWake = await navigator.wakeLock.request('screen'); } catch {}
-    if (canEdit() && !liveOn()) { const f = stops()[0]; setLive(f ? f.i : 0, f ? f.j : -1); }
+    if (canEdit() && !liveOn()) { const f = stops()[0]; pushLive({ on: true, i: f ? f.i : 0, j: f ? f.j : -1, startedAt: Date.now(), byUid: myUid() }); }
+    if (liveOn()) markLiveSeen(cur.id, cur.live.startedAt);
     perfNow(); rerenderScores && rerenderScores();
-    setTimeout(() => scrollToBlock(liveOn() ? cur.live.i : 0), 150);
   }
   function exitPerf() {
+    if (liveOn()) markLiveSeen(cur.id, cur.live.startedAt);
     if (canEdit() && liveOn() && confirm('라이브도 종료할까요?\n(취소하면 라이브는 계속돼요)')) { cur.live = { ...(cur.live || {}), on: false }; Store.patch('setlists', cur.id, { live: cur.live }); }
     leavePerf(); updateLive(null, true); rerenderScores && rerenderScores();
   }
   let seenMsg = cur.live?.msg?.at || 0;
+  /* 접속 중인 사람 (최근 90초 안에 신호를 보낸 팀원) */
+  function drawPresence() {
+    if (Store.mode !== 'online') return;
+    const on = onlineMembers(), here = on.filter(m => m.at === cur.id);
+    const txt = `👥 ${here.length}명 보는 중`;
+    if ($('#liveWho')) $('#liveWho').textContent = here.length ? txt : '';
+    if ($('#pWho')) $('#pWho').textContent = here.length ? txt : '';
+    const box = $('#slWho'); if (box) box.innerHTML = on.length ? `<span class="whol">접속 중 ${on.length}명</span>` + on.map(m => `<span class="whop ${m.at === cur.id ? 'here' : ''}" title="${m.at === cur.id ? '이 콘티를 보는 중' : ''}"><i></i>${esc(m.name || '?')}<small>${ROLE_NAME[m.role] === '팀원' ? '' : ROLE_NAME[m.role] || ''}</small></span>`).join('') : '';
+  }
+  presenceHook = drawPresence;
   function updateLive(prev, local) {
     const on = liveOn(), L = cur.live || {};
+    if (prev && prev.on && !on && perfOn() && !canEdit()) { leavePerf(); toast('인도자가 라이브를 마쳤어요'); }
     document.body.classList.toggle('live-on', on && canEdit());
+    drawPresence();
     const bar = $('#liveBar'); bar.classList.toggle('on', on);
-    $('#liveFollow').checked = Settings.get().liveFollow !== false;
+
     if (on) {
       const st = L.j >= 0 ? parseForm(cur.items[L.i]?.form)[L.j] : '';
       $('#liveTxt').textContent = `LIVE · ${L.i + 1}. ${songTitle(L.i)}${st ? ' · ' + st : ''}`;
@@ -2516,7 +2693,7 @@ function viewSetlistView() {
       $('#lvNow').innerHTML = `${L.i + 1}. ${esc(songTitle(L.i))}<small>지금 ${esc(st || '—')} · Key ${esc(cur.items[L.i]?.key || Store.get('songs', cur.items[L.i]?.songId)?.key || '-')}</small>`;
     } else if (ctl) ctl.remove();
     // 따라가기: 곡이 바뀌면 그 곡으로 스크롤
-    if (on && Settings.get().liveFollow !== false && (!prev || prev.i !== L.i || !prev.on)) scrollToBlock(L.i);
+
     // 알림 메시지
     if (L.msg && L.msg.at > seenMsg) { seenMsg = L.msg.at; if (Date.now() - L.msg.at < 60e3) handleMsg(L.msg); }
   }
@@ -2556,7 +2733,7 @@ function viewSetlistView() {
     el.textContent = `${key ? 'Key ' + key : ''}${bpm ? ' · ♩=' + bpm : ''}`;
   };
   $('#liveBtn').onclick = () => enterPerf();
-  $('#liveFollow').onchange = e => Settings.set({ liveFollow: e.target.checked });
+
   // 다른 사람이 바꾼 내용 실시간 반영
   viewHook = () => {
     const n = Store.get('setlists', cur.id); if (!n) { go('setlists'); return; }
@@ -2576,6 +2753,7 @@ function viewSetlistView() {
 
   rerenderScores = () => (cur.items || []).forEach((it, i) => renderOne(i));
   if ((cur.items || []).length) mountZoomBar();
+  if (state.autoPerf) { state.autoPerf = false; if (liveOn()) setTimeout(enterPerf, 50); }
   rerenderScores();
 }
 
@@ -2823,6 +3001,7 @@ function viewNoTeam() {
   };
 }
 
+function agoText(t) { const m = Math.round((Date.now() - t) / 60e3); return m < 60 ? `${Math.max(1, m)}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`; }
 function teamCards() {
   if (Store.mode !== 'online' || !Store.team) return '';
   const me = Store.user, ti = Store.teamInfo || {}, lead = canManage();
@@ -2848,7 +3027,7 @@ function teamCards() {
     </div>
     <div class="card"><h3>팀원 ${members.length}명</h3>
       <p class="hint">인도자: 모든 권한·팀원 관리 · 메인건반: 곡·콘티 편집과 라이브 진행 · 팀원: 보기</p>
-      ${members.map(m => `<div class="mrow"><div class="nm"><b>${esc(m.name || '(이름 없음)')}</b>${m.uid === me?.uid ? ' (나)' : ''}</div>
+      ${members.map(m => `<div class="mrow"><span class="odot ${m.lastSeen && Date.now() - m.lastSeen < 95e3 ? 'on' : ''}"></span><div class="nm"><b>${esc(m.name || '(이름 없음)')}</b>${m.uid === me?.uid ? ' (나)' : ''}<small>${m.lastSeen && Date.now() - m.lastSeen < 95e3 ? '접속 중' : m.lastSeen ? agoText(m.lastSeen) + ' 접속' : ''}</small></div>
         ${lead && m.uid !== me?.uid ? `<select data-role="${m.uid}">${['leader', 'keys', 'member'].map(r => `<option value="${r}" ${m.role === r ? 'selected' : ''}>${ROLE_NAME[r]}</option>`).join('')}</select>
           <button class="btn sm danger" data-kick="${m.uid}" aria-label="내보내기">✕</button>` : `<span class="rolechip">${ROLE_NAME[m.role] || ''}</span>`}</div>`).join('')}
     </div>`;
