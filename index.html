@@ -425,6 +425,33 @@ body.nb-open #toast{bottom:calc(env(safe-area-inset-bottom) + 220px)}
 .pdfsheet .rg{padding:7px 10px}
 body.ps-open main{padding-bottom:52vh}
 body.detail:not(.ps-open) .pvwrap{padding-bottom:40px}
+.lybtn{padding:6px 10px;font-size:12.5px}
+.lyed{position:fixed;inset:0;z-index:80;background:#eef0f6;display:flex;flex-direction:column;transform:translateY(24px);opacity:0;transition:transform .28s var(--ease),opacity .28s var(--ease)}
+.lyed.in{transform:none;opacity:1}
+body.lyopen{overflow:hidden}
+.lyhead{display:flex;align-items:center;gap:8px;padding:calc(10px + env(safe-area-inset-top)) 12px 10px;background:#fff;border-bottom:1px solid var(--line)}
+.lyt{flex:1;min-width:0;display:flex;flex-direction:column}
+.lyt b{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lyt span{font-size:12px;color:var(--sub);font-weight:600}
+.lyhint{font-size:12.5px;color:var(--sub);padding:8px 14px;background:#f8fafc;border-bottom:1px solid var(--line)}
+.lyscroll{flex:1;overflow:auto;padding:14px 10px 120px;-webkit-overflow-scrolling:touch}
+.lypaper{background:#fff;border-radius:6px;box-shadow:0 2px 4px rgba(15,23,42,.08),0 12px 28px rgba(15,23,42,.12);padding:8px 6px;max-width:820px;margin:0 auto}
+#lyScore div{height:auto!important;width:auto!important}
+.lyed{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.lysvg{display:block;width:100%;height:auto;margin-bottom:2px;border-radius:6px}
+.lysvg.grab{touch-action:none}
+.lyM{fill:rgba(99,102,241,0);stroke:rgba(99,102,241,.0);stroke-width:2;cursor:pointer;transition:fill .15s,stroke .15s}
+.lyM:hover{fill:rgba(99,102,241,.06)}
+.lyM.sel{fill:rgba(99,102,241,.14);stroke:rgba(79,70,229,.9);stroke-dasharray:none}
+.lyM.dragging{fill:rgba(99,102,241,.25);stroke:#4f46e5;filter:drop-shadow(0 6px 10px rgba(79,70,229,.35))}
+.lysvg:not(:has(.lyM.sel)) .lyM{stroke:rgba(148,163,184,.35);stroke-dasharray:3 4}
+.lyNo{font:700 11px Pretendard,sans-serif;fill:#94a3b8}
+.lybar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;padding:12px 12px calc(12px + env(safe-area-inset-bottom));background:rgba(255,255,255,.97);backdrop-filter:blur(12px);border-top:1px solid var(--line);transform:translateY(110%);transition:transform .25s var(--ease);max-width:820px;margin:0 auto}
+.lybar.on{transform:none}
+.lybar .btn{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:9px 4px;font-size:12.5px}
+.lybar .btn span{font-size:18px;line-height:1}
+.lybar .btn:disabled{opacity:.35}
+.lydrag{position:fixed;left:50%;transform:translateX(-50%);background:#4f46e5;color:#fff;font-weight:700;font-size:13px;padding:7px 14px;border-radius:999px;pointer-events:none;z-index:90;box-shadow:0 8px 20px rgba(79,70,229,.35)}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -889,13 +916,54 @@ function renderScore(el, abc, o = {}) {
     clickListener: o.onClick,
     selectionColor: '#e11d48'
   };
-  if (wrapOn) params.wrap = { minSpacing: 1.6, maxSpacing: 2.8, preferredMeasuresPerLine: perLine };
+  if (o.export && o.breaks) params.lineBreaks = fullBreaks(abc, o.breaks);
+  else if (wrapOn) params.wrap = { minSpacing: 1.6, maxSpacing: 2.8, preferredMeasuresPerLine: perLine };
   if (!o.export) { params.responsive = 'resize'; enablePinch(el); }
   let tune = null;
   try { tune = ABCJS.renderAbc(el, abc, params)[0]; }
   catch (e) { console.error(e); el.innerHTML = '<div class="empty">악보를 그릴 수 없습니다. ABC 코드를 확인하세요.</div>'; }
   drawSections(el, o.sections || [], o.pending, o);
   return tune;
+}
+
+/* ---- 직접 줄바꿈 (마디 단위) ----
+   breaks: 섹션별 [줄 끝 마디 번호…] (abcjs lineBreaks 형식, 0부터) */
+function fullBreaks(abc, breaks) {
+  let n = 1; try { n = Math.max(1, ABCJS.parseOnly(abc)[0].deline({ lineBreaks: false }).filter(l => l.staff).length); } catch {}
+  return Array.from({ length: n }, (_, i) => [...new Set((breaks[i] || []).filter(x => Number.isInteger(x) && x >= 0))].sort((a, b) => a - b));
+}
+/* 그려진 악보에서 마디별 위치 (줄, x 범위) 읽기 */
+function layoutMeasures(tune) {
+  const meas = [], lines = [], cnt = [];
+  let sec = 0, prevStaff = false;
+  (tune?.lines || []).forEach(line => {
+    if (!line.staff) { if (prevStaff) { sec++; prevStaff = false; } return; }
+    prevStaff = true;
+    const voice = line.staff[0]?.voices?.[0] || [];
+    const row = [];
+    voice.forEach(e => {
+      const loc = cnt[sec] || 0, key = sec + ':' + loc;
+      let m = row[row.length - 1];
+      if (!m || m.key !== key) { m = { key, sec, loc, x1: Infinity, x2: -Infinity, svg: null, notes: 0 }; row.push(m); }
+      (e.abselem?.elemset || []).forEach(n => { let bb; try { bb = n.getBBox(); } catch { return; } if (!bb.width && !bb.height) return; m.svg = m.svg || n.ownerSVGElement; m.x1 = Math.min(m.x1, bb.x); m.x2 = Math.max(m.x2, bb.x + bb.width); });
+      if (e.el_type === 'note') m.notes++;
+      if (e.el_type === 'bar') cnt[sec] = loc + 1;
+    });
+    const real = row.filter(m => m.notes && m.svg);
+    real.forEach((m, i) => { m.line = lines.length; if (real[i + 1]) m.x2 = Math.max(m.x2, real[i + 1].x1 - 1); });
+    if (real.length) { lines.push(real.map(m => m.key)); meas.push(...real); }
+  });
+  return { meas, lines };
+}
+function linesToBreaks(lines, meas) {
+  const by = {}; meas.forEach(m => by[m.key] = m);
+  const out = [];
+  lines.forEach((ln, i) => {
+    const last = by[ln[ln.length - 1]], nx = lines[i + 1] && by[lines[i + 1][0]];
+    if (last && nx && nx.sec === last.sec) (out[last.sec] = out[last.sec] || []).push(last.loc);
+  });
+  for (let i = 0; i < out.length; i++) out[i] = out[i] || [];
+  return out;
 }
 
 function measureGeometry(svg) {
@@ -2846,7 +2914,7 @@ function setlistScoreArgs(song, it, forPdf, po) {
     abc = abc.replace(/^(X:.*)$/m, `$1\n%%vocalfont Helvetica ${po.lyric}\n%%gchordfont Helvetica ${po.chord}`);
   }
   return [abc, {
-    scale: po?.scale, perLine: po?.perLine,
+    scale: po?.scale, perLine: po?.perLine, breaks: po?.breaks,
     export: forPdf, transpose: semitones(song.key, it.key || song.key), sections: song.sections || [],
     style: (forPdf ? st.markPdf : st.markScreen) || 'A',
     sung: mode === 'dim' ? sung : null, kept, verseNums: st.verseNums !== false
@@ -2966,13 +3034,17 @@ function savePdfOpts(slId, o) {
   const { songs, ...g } = o; const st = Settings.get();
   Settings.set({ pdfOpts: g, pdfSongs: { ...(st.pdfSongs || {}), [slId]: songs } });
 }
+function songPo(o, i) {
+  const ps = o.songs[i] || {};
+  return { ...o, scale: ps.scale || o.scale, perLine: ps.perLine ?? o.perLine, breaks: ps.breaks || null };
+}
 async function buildPdfPages(sl, o, quality = 3, isStale) {
   const W = 210, H = 297, M = o.margin, CW = W - 2 * M;
   const pages = [[]]; let y = M, started = false;
-  const add = c => {
+  const add = (c, si) => {
     const h = c.height * (CW / c.width);
     if (y + h > H - M && y > M + 1) { pages.push([]); y = M; }
-    pages[pages.length - 1].push({ c, x: M, y, w: CW, h }); y += h; started = true;
+    pages[pages.length - 1].push({ c, x: M, y, w: CW, h, si }); y += h; started = true;
   };
   const stage = $('#pdfStage'), items = sl.items || [];
   for (let i = 0; i < items.length; i++) {
@@ -2980,16 +3052,16 @@ async function buildPdfPages(sl, o, quality = 3, isStale) {
     const it = items[i], song = Store.get('songs', it.songId); if (!song) continue;
     const ps = o.songs[i] || {};
     if (started) { if (o.newPage) { pages.push([]); y = M; } else y += 8; }
-    add(drawSongHeader(i + 1, song, it, Math.round(1600 / o.header), o));
+    add(drawSongHeader(i + 1, song, it, Math.round(1600 / o.header), o), i);
     y += 2;
     if (song.abc) {
       stage.innerHTML = '<div></div>'; const el = stage.firstChild;
-      const po = { ...o, scale: ps.scale || o.scale, perLine: ps.perLine ?? o.perLine };
+      const po = songPo(o, i);
       renderScore(el, ...setlistScoreArgs(song, it, true, po));
       for (const svg of el.querySelectorAll('svg')) {
         const c = await svgToCanvas(svg, quality);
         if (c.height < 8) continue;
-        add(c);
+        add(c, i);
       }
     }
   }
@@ -3010,6 +3082,121 @@ async function exportPdf(sl, o) {
   pdf.save(name + '.pdf');
   return pages.length;
 }
+
+/* ---------- 줄 편집기: 마디를 탭·끌어서 줄바꿈 위치를 직접 정함 ---------- */
+function openLayoutEditor(sl, o, i, onDone) {
+  const it = (sl.items || [])[i], song = it && Store.get('songs', it.songId); if (!song?.abc) return;
+  const ov = document.createElement('div'); ov.className = 'lyed';
+  ov.innerHTML = `<div class="lyhead"><button class="btn sm" id="lyUndo" disabled>↶</button><div class="lyt"><b>${esc(song.title)}</b><span id="lyInfo"></span></div><button class="btn sm" id="lyAuto">자동</button><button class="btn sm pri" id="lyDone">완료</button></div>
+    <div class="lyhint" id="lyHint">마디를 <b>탭</b>해서 고른 뒤, 아래 버튼을 누르거나 <b>위·아래로 끌어</b> 줄을 옮기세요.</div>
+    <div class="lyscroll"><div class="lypaper"><div id="lyScore"></div></div></div>
+    <div class="lybar" id="lyBar">
+      <button class="btn" data-act="up"><span>⤒</span>윗줄로</button>
+      <button class="btn" data-act="split"><span>↵</span>여기서 나누기</button>
+      <button class="btn" data-act="down"><span>⤓</span>아랫줄로</button>
+    </div>
+    <div class="lydrag hidden" id="lyDrag"></div>`;
+  document.body.appendChild(ov); document.body.classList.add('lyopen');
+  requestAnimationFrame(() => ov.classList.add('in'));
+  let breaks = o.songs[i]?.breaks ? JSON.parse(JSON.stringify(o.songs[i].breaks)) : null;
+  let cur = null, sel = null; const hist = [];
+  const q = x => ov.querySelector(x);
+  const draw = () => {
+    const box = q('#lyScore'); box.innerHTML = '<div></div>';
+    const el = box.firstChild, po = { ...songPo(o, i), breaks };
+    const tune = renderScore(el, ...setlistScoreArgs(song, it, true, po));
+    el.querySelectorAll('svg').forEach(svg => {
+      if (!svg.getAttribute('viewBox')) svg.setAttribute('viewBox', `0 0 ${parseFloat(svg.getAttribute('width')) || 800} ${parseFloat(svg.getAttribute('height')) || 100}`);
+      svg.removeAttribute('width'); svg.removeAttribute('height'); svg.classList.add('lysvg');
+    });
+    cur = layoutMeasures(tune);
+    const NS = 'http://www.w3.org/2000/svg';
+    cur.meas.forEach(m => {
+      const vb = m.svg.viewBox.baseVal, r = document.createElementNS(NS, 'rect');
+      r.setAttribute('x', m.x1 - 3); r.setAttribute('y', vb.y + 2); r.setAttribute('width', Math.max(12, m.x2 - m.x1 + 6)); r.setAttribute('height', Math.max(10, vb.height - 4));
+      r.setAttribute('rx', 8); r.setAttribute('class', 'lyM' + (m.key === sel ? ' sel' : '')); r.dataset.k = m.key;
+      m.svg.appendChild(r); m.rect = r;
+    });
+    cur.lines.forEach((ln, li) => {
+      const m = cur.meas.find(x => x.key === ln[0]); const t = document.createElementNS(NS, 'text');
+      t.setAttribute('x', 4); t.setAttribute('y', m.svg.viewBox.baseVal.y + 13); t.setAttribute('class', 'lyNo'); t.textContent = `${li + 1}줄 · ${ln.length}마디`;
+      m.svg.appendChild(t);
+    });
+    q('#lyInfo').textContent = `${cur.lines.length}줄 · ${breaks ? '직접 편집' : '자동 배치'}`;
+    q('#lyUndo').disabled = !hist.length;
+    markSel();
+  };
+  const markSel = () => {
+    cur.meas.forEach(m => m.rect.classList.toggle('sel', m.key === sel));
+    ov.querySelectorAll('.lysvg').forEach(s => s.classList.toggle('grab', !!sel && cur.meas.some(m => m.key === sel && m.svg === s)));
+    q('#lyBar').classList.toggle('on', !!sel);
+    if (sel) {
+      const { li, idx, A } = where(sel);
+      q('[data-act=up]').disabled = !canUp(li);
+      q('[data-act=split]').disabled = idx === 0;
+      q('[data-act=down]').disabled = idx === 0 ? !sameSecNext(li) : false;
+      void A;
+    }
+  };
+  const secOf = k => +k.split(':')[0];
+  const where = k => { const li = cur.lines.findIndex(l => l.includes(k)); return { li, idx: cur.lines[li].indexOf(k), A: cur.lines[li] }; };
+  const canUp = li => li > 0 && secOf(cur.lines[li - 1][0]) === secOf(cur.lines[li][0]);
+  const sameSecNext = li => li < cur.lines.length - 1 && secOf(cur.lines[li + 1][0]) === secOf(cur.lines[li][0]);
+  const apply = act => {
+    if (!sel) return false;
+    const L = cur.lines.map(l => l.slice()), { li, idx } = where(sel), A = L[li];
+    if (act === 'split') { if (!idx) return false; L.splice(li, 1, A.slice(0, idx), A.slice(idx)); }
+    else if (act === 'up') { if (!canUp(li)) return false; L[li - 1] = L[li - 1].concat(A.slice(0, idx + 1)); L[li] = A.slice(idx + 1); }
+    else if (act === 'down') {
+      if (sameSecNext(li)) { L[li + 1] = A.slice(idx).concat(L[li + 1]); L[li] = A.slice(0, idx); }
+      else { if (!idx) return false; L.splice(li, 1, A.slice(0, idx), A.slice(idx)); }
+    }
+    const nl = L.filter(l => l.length);
+    hist.push(breaks ? JSON.parse(JSON.stringify(breaks)) : null);
+    breaks = linesToBreaks(nl, cur.meas);
+    draw(); return true;
+  };
+  ov.querySelectorAll('[data-act]').forEach(b => b.onclick = () => { apply(b.dataset.act); haptic(); });
+  q('#lyUndo').onclick = () => { if (!hist.length) return; breaks = hist.pop(); draw(); };
+  q('#lyAuto').onclick = () => { hist.push(breaks); breaks = null; sel = null; draw(); toast('자동 배치로 되돌렸어요'); };
+  const close = () => {
+    o.songs[i] = { ...(o.songs[i] || {}) };
+    if (breaks) o.songs[i].breaks = breaks; else delete o.songs[i].breaks;
+    ov.classList.remove('in'); document.body.classList.remove('lyopen');
+    setTimeout(() => ov.remove(), 250); onDone && onDone();
+  };
+  q('#lyDone').onclick = close;
+  /* 탭 = 선택, 선택된 마디를 끌면 위·아래 줄로 이동 */
+  let drag = null;
+  const scoreBox = q('.lyscroll');
+  scoreBox.addEventListener('pointerdown', e => {
+    const r = e.target.closest?.('.lyM'); if (!r) return;
+    drag = { k: r.dataset.k, y0: e.clientY, x0: e.clientX, moved: false, armed: r.dataset.k === sel, r };
+    if (drag.armed) { try { scoreBox.setPointerCapture(e.pointerId); } catch {} }
+  });
+  scoreBox.addEventListener('pointermove', e => {
+    if (!drag || !drag.armed) return;
+    const dy = e.clientY - drag.y0;
+    if (Math.abs(dy) > 6) { drag.moved = true; e.preventDefault(); }
+    drag.r.style.transform = `translateY(${dy / (drag.r.ownerSVGElement.getBoundingClientRect().width / drag.r.ownerSVGElement.viewBox.baseVal.width)}px)`;
+    drag.r.classList.add('dragging');
+    const d = q('#lyDrag'), dir = dy < -28 ? 'up' : dy > 28 ? 'down' : '';
+    d.classList.toggle('hidden', !dir); d.textContent = dir === 'up' ? '⤒ 놓으면 윗줄로' : '⤓ 놓으면 아랫줄로';
+    d.style.top = e.clientY - 56 + 'px';
+  }, { passive: false });
+  const end = e => {
+    if (!drag) return;
+    const dy = e.clientY - drag.y0, d = drag; drag = null;
+    q('#lyDrag').classList.add('hidden');
+    d.r.style.transform = ''; d.r.classList.remove('dragging');
+    if (d.armed && d.moved && Math.abs(dy) > 28) { if (apply(dy < 0 ? 'up' : 'down')) haptic(); return; }
+    if (!d.moved && Math.abs(e.clientX - d.x0) < 8) { sel = sel === d.k ? null : d.k; markSel(); }
+  };
+  scoreBox.addEventListener('pointerup', end);
+  scoreBox.addEventListener('pointercancel', () => { if (drag) { drag.r.style.transform = ''; drag.r.classList.remove('dragging'); drag = null; q('#lyDrag').classList.add('hidden'); } });
+  draw();
+}
+function haptic() { try { navigator.vibrate && navigator.vibrate(12); } catch {} }
 
 /* ---------- PDF 미리보기·편집 화면 ---------- */
 function viewPdfPreview() {
@@ -3040,7 +3227,8 @@ function viewPdfPreview() {
         </div>
       </div>
       ${items.length ? `<div class="songadj"><div class="ghead">곡별 조정</div>${items.map(x => `<div class="sarow"><span class="num">${x.i + 1}</span><b>${esc(x.song.title)}</b>
-        <select data-sper="${x.i}">${perOpts(o.songs[x.i]?.perLine ?? null, true)}</select>
+        <select data-sper="${x.i}">${o.songs[x.i]?.breaks ? '<option value="custom" selected>✋ 직접 편집</option>' : ''}${perOpts(o.songs[x.i]?.breaks ? undefined : o.songs[x.i]?.perLine ?? null, true)}</select>
+        <button class="btn sm lybtn" data-lyed="${x.i}">✋ 줄 편집</button>
         <select data-sscale="${x.i}"><option value="">크기: 전체</option>${[0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.4, 1.6].map(v => `<option value="${v}" ${o.songs[x.i]?.scale === v ? 'selected' : ''}>${Math.round(v * 100)}%</option>`).join('')}</select></div>`).join('')}</div>` : ''}
       <button class="btn sm" id="oReset" style="margin-top:10px">기본값으로</button>
       </div>
@@ -3066,8 +3254,13 @@ function viewPdfPreview() {
       ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
       pg.forEach(it => ctx.drawImage(it.c, it.x * mm, it.y * mm, it.w * mm, it.h * mm));
       ctx.fillStyle = '#94a3b8'; ctx.font = `${9 * mm * .35}px sans-serif`; ctx.textAlign = 'center'; ctx.fillText(`${k + 1} / ${res.pages.length}`, c.width / 2, c.height - 5 * mm + 3);
+      c.onclick = ev => {
+        const r = c.getBoundingClientRect(), ymm = (ev.clientY - r.top) / r.height * res.H;
+        const hit = pg.find(it => ymm >= it.y && ymm <= it.y + it.h);
+        if (hit && hit.si != null) openLy(hit.si);
+      };
       const wrap = document.createElement('div'); wrap.className = 'pvp'; wrap.appendChild(c);
-      const lb = document.createElement('div'); lb.className = 'pvlabel'; lb.textContent = `${k + 1}페이지`; wrap.appendChild(lb);
+      const lb = document.createElement('div'); lb.className = 'pvlabel'; lb.textContent = `${k + 1}페이지 · 악보를 누르면 줄 편집`; wrap.appendChild(lb);
       box.appendChild(wrap);
     });
     $('#pvInfo').textContent = `${res.pages.length}페이지`;
@@ -3083,7 +3276,13 @@ function viewPdfPreview() {
   $('#oNew').onchange = e => { o.newPage = e.target.checked; redraw(); };
   $('#oForm').onchange = e => { o.showForm = e.target.checked; redraw(); };
   $('#oMemo').onchange = e => { o.showMemo = e.target.checked; redraw(); };
-  $$('[data-sper]').forEach(sel => sel.onchange = () => { const i = +sel.dataset.sper; o.songs[i] = { ...(o.songs[i] || {}) }; if (sel.value === '') delete o.songs[i].perLine; else o.songs[i].perLine = +sel.value; redraw(); });
+  $$('[data-sper]').forEach(sel => sel.onchange = () => { const i = +sel.dataset.sper; if (sel.value === 'custom') return; o.songs[i] = { ...(o.songs[i] || {}) }; delete o.songs[i].breaks; sel.querySelector('[value=custom]')?.remove(); if (sel.value === '') delete o.songs[i].perLine; else o.songs[i].perLine = +sel.value; redraw(); });
+  const openLy = i => openLayoutEditor(sl, o, i, () => {
+    const sel = $(`[data-sper="${i}"]`);
+    if (sel) { sel.querySelector('[value=custom]')?.remove(); if (o.songs[i]?.breaks) { sel.insertAdjacentHTML('afterbegin', '<option value="custom">✋ 직접 편집</option>'); sel.value = 'custom'; } else sel.value = o.songs[i]?.perLine ?? ''; }
+    savePdfOpts(sl.id, o); draw();
+  });
+  $$('[data-lyed]').forEach(b => b.onclick = () => openLy(+b.dataset.lyed));
   $$('[data-sscale]').forEach(sel => sel.onchange = () => { const i = +sel.dataset.sscale; o.songs[i] = { ...(o.songs[i] || {}) }; if (sel.value === '') delete o.songs[i].scale; else o.songs[i].scale = +sel.value; redraw(); });
   $('#oReset').onclick = () => { Settings.set({ pdfOpts: {}, pdfSongs: { ...(Settings.get().pdfSongs || {}), [sl.id]: {} } }); render(); };
   $('#pdfSave').onclick = async () => {
