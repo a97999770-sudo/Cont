@@ -555,6 +555,7 @@ header.top{background:var(--navy);box-shadow:0 1px 0 rgba(255,255,255,.06),0 6px
 .flashbox.soft{animation:none;fill-opacity:.05}
 .flashnote{animation:notePulse 1.4s ease-out 2 both}
 @keyframes notePulse{0%{fill-opacity:.05;stroke-opacity:.3}30%{fill-opacity:.35;stroke-opacity:1}100%{fill-opacity:.18;stroke-opacity:1}}
+.flashm{transition:opacity .6s ease}.flashm.fading{opacity:0}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -2966,10 +2967,12 @@ function viewSetlistView() {
     const NS = 'http://www.w3.org/2000/svg'; let firstY = null;
     const tag = uid || 'me';
     $$('.flashm').forEach(r => { if (r.dataset.u === tag || !by) r.remove(); }); // 같은 사람의 이전 신호만 지움 → 여러 사람 신호가 함께 보임
-    const ttl = by ? 9000 : 6500;
+    const prac = isPractice(), ttl = prac ? 3000 : by ? 9000 : 6500; // 연습: 3초 뒤 서서히 사라짐
     el.querySelectorAll('svg').forEach(svg => {
       const { meas, lines } = measureGeometry(svg);
-      const mk = (tg, at, front) => { const r = document.createElementNS(NS, tg); Object.entries({ stroke: 'none', ...at, 'pointer-events': 'none' }).forEach(([k, v]) => r.setAttribute(k, v)); r.classList.add('sec-hl', 'flashm'); r.dataset.u = tag; front ? svg.appendChild(r) : svg.insertBefore(r, svg.firstChild); setTimeout(() => r.remove(), ttl); return r; };
+      const mk = (tg, at, front) => { const r = document.createElementNS(NS, tg); Object.entries({ stroke: 'none', ...at, 'pointer-events': 'none' }).forEach(([k, v]) => r.setAttribute(k, v)); r.classList.add('sec-hl', 'flashm'); r.dataset.u = tag; front ? svg.appendChild(r) : svg.insertBefore(r, svg.firstChild);
+        if (prac) { setTimeout(() => r.classList.add('fading'), ttl); setTimeout(() => r.remove(), ttl + 700); } else setTimeout(() => r.remove(), ttl);
+        return r; };
       // 음표 신호: 그 음표에 동그란 표시 (마디는 아주 연하게)
       let nbb = null;
       if (note != null) svg.querySelectorAll(`.abcjs-mm${a}.abcjs-n${note}`).forEach(n => {
@@ -3003,7 +3006,7 @@ function viewSetlistView() {
   function showLiveMsg(m) {
     const el = $('#liveMsg'); el.innerHTML = `${esc(m.text)}<small>${esc(m.by || '')}</small>`;
     el.classList.add('show'); try { navigator.vibrate && navigator.vibrate([120, 60, 120]); } catch {}
-    clearTimeout(showLiveMsg._t); showLiveMsg._t = setTimeout(() => el.classList.remove('show'), 6000);
+    clearTimeout(showLiveMsg._t); showLiveMsg._t = setTimeout(() => el.classList.remove('show'), isPractice() ? 3000 : 6000);
   }
   function handleMsg(m) {
     const mine = m.uid && m.uid === myUid();
@@ -3041,7 +3044,7 @@ function viewSetlistView() {
     if (!mine) {
       box.classList.add(m.kind === 'check' ? 'chk' : 'hot');
       try { navigator.vibrate && navigator.vibrate(m.kind === 'check' ? 150 : [150, 80, 150]); } catch {}
-      clearTimeout(perfAlert._t); perfAlert._t = setTimeout(() => box.classList.remove('hot', 'chk'), 9000);
+      clearTimeout(perfAlert._t); perfAlert._t = setTimeout(() => box.classList.remove('hot', 'chk'), isPractice() ? 3000 : 9000);
     }
   }
   function sendCmd([text, target]) {
