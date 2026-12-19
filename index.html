@@ -545,6 +545,16 @@ header.top{background:var(--navy);box-shadow:0 1px 0 rgba(255,255,255,.06),0 6px
 .perfbox.prac .pnow{color:#059669}
 .livectl.prac{background:#064e3b}
 .flashtag{animation:fadeIn .25s ease-out both}
+.sigseg{display:flex;align-items:center;gap:3px;background:rgba(15,23,42,.06);border-radius:10px;padding:3px;margin-top:8px}
+.sigseg span{font-size:11px;font-weight:700;color:#64748b;padding:0 6px 0 4px;white-space:nowrap}
+.sigseg button{flex:1;border:0;background:none;font-size:12.5px;font-weight:800;color:#475569;padding:6px 4px;border-radius:8px;cursor:pointer}
+.sigseg button.on{background:#fff;color:#0f172a;box-shadow:0 1px 3px rgba(15,23,42,.15)}
+.perfbox .sigseg{background:rgba(255,255,255,.18)}.perfbox .sigseg span{color:rgba(255,255,255,.85)}.perfbox .sigseg button{color:rgba(255,255,255,.9)}.perfbox .sigseg button.on{color:#0f172a}
+.livectl{flex-wrap:wrap}
+.lcunit{flex-basis:100%;order:-1}.lcunit .sigseg{margin:0 0 4px;background:rgba(255,255,255,.12)}.lcunit .sigseg span{color:#cbd5e1}.lcunit .sigseg button{color:#e2e8f0}.lcunit .sigseg button.on{color:#0f172a}
+.flashbox.soft{animation:none;fill-opacity:.05}
+.flashnote{animation:notePulse 1.4s ease-out 2 both}
+@keyframes notePulse{0%{fill-opacity:.05;stroke-opacity:.3}30%{fill-opacity:.35;stroke-opacity:1}100%{fill-opacity:.18;stroke-opacity:1}}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -2841,7 +2851,7 @@ function viewSetlistView() {
     if (!song.abc) { el.innerHTML = '<div class="empty" style="padding:14px">악보 없음</div>'; return; }
     const [abc, o] = setlistScoreArgs(song, it, false);
     if (Settings.get().screenBreaks) { const br = Settings.get().pdfSongs?.[sl.id]?.[i]?.breaks; if (br) o.breaks = br; }
-    o.onClick = (e, n, cls) => { if (!inkState.on && canSignal()) scoreTap(i, cls); };
+    o.onClick = (e, n, cls) => { if (!inkState.on && canSignal()) scoreTap(i, cls, e); };
     inkAttach(el, renderScore(el, abc, o), song.id, sl.id);
   };
   const drawForm = i => {
@@ -2912,18 +2922,38 @@ function viewSetlistView() {
   // 인도자가 송폼 칩을 누르면: 진행 위치 이동 + 나머지에게 "악보 확인"
   function chipCheck(i, j) { const l = parseForm(cur.items[i].form)[j]; sendAt(i, j, `악보 확인 · ${l}`, 'check'); }
   // 인도자가 악보의 구간(마디)을 누르면: 그 구간으로 "악보 확인"
-  function scoreTap(i, cls) {
+  /* 악보를 눌러 신호: 단위(구간·마디·음표)에 따라 */
+  function scoreTap(i, cls, el) {
     if (!liveOn() && !perfOn()) return;
-    const mm = String(cls || '').match(/abcjs-mm(\d+)/); if (!mm) return;
+    cls = String(cls || '');
+    const mm = cls.match(/abcjs-mm(\d+)/); if (!mm) return;
     const m = +mm[1], song = Store.get('songs', cur.items[i].songId), secs = song?.sections || [];
     const sec = secs.find(x => m >= x.start && m <= x.end);
     const form = parseForm(cur.items[i].form);
     let j = sec ? form.findIndex(l => l === sec.label) : -1;
     if (sec && j < 0) j = form.findIndex(l => secType(l) === secType(sec.label));
-    const text = sec ? `악보 확인 · ${sec.label}` : `악보 확인 · ${m + 1}마디`;
-    pushLive({ on: true, i, j: j >= 0 ? j : (cur.live?.i === i ? cur.live.j : -1),
-      msg: mkMsg(text, { kind: 'check', i, label: sec?.label || '', a: sec ? sec.start : m, b: sec ? sec.end : m, color: sec ? secColor(sec.label) : '#d97706' }) });
+    const nn = cls.match(/abcjs-n(\d+)/), onNote = /abcjs-(note|rest|lyric)\b/.test(cls) && nn;
+    const unit = sigUnit === 'sec' && !sec ? 'bar' : sigUnit === 'note' && !onNote ? 'bar' : sigUnit;
+    const color = sec ? secColor(sec.label) : '#d97706';
+    let text, extra;
+    if (unit === 'sec') { text = `악보 확인 · ${sec.label}`; extra = { label: sec.label, a: sec.start, b: sec.end }; }
+    else if (unit === 'bar') { text = `마디 확인 · ${m + 1}마디`; extra = { label: '', a: m, b: m }; }
+    else {
+      const syl = (el?.lyric || []).map(l => l?.syllable).filter(x => x && x.trim() && x !== '_' && x !== '*')[0];
+      text = `음표 확인 · ${m + 1}마디 ${+nn[1] + 1}번째 음${syl ? ` '${syl}'` : ''}`;
+      extra = { label: '', a: m, b: m, note: +nn[1] };
+    }
+    pushLive({ on: true, i, j: unit === 'sec' && j >= 0 ? j : (cur.live?.i === i ? cur.live.j : j),
+      msg: mkMsg(text, { kind: 'check', i, unit, color, ...extra }) });
   }
+  let sigUnit = Settings.get().sigUnit || 'sec';
+  const UNITS = [['sec', '구간'], ['bar', '마디'], ['note', '음표']];
+  const unitSeg = () => `<div class="sigseg" role="group" aria-label="신호 단위"><span>누르면</span>${UNITS.map(([k, t]) => `<button data-su="${k}" class="${sigUnit === k ? 'on' : ''}">${t}</button>`).join('')}</div>`;
+  const bindUnit = root => root.querySelectorAll('[data-su]').forEach(b => b.onclick = () => {
+    sigUnit = b.dataset.su; Settings.set({ sigUnit });
+    $$('[data-su]').forEach(x => x.classList.toggle('on', x.dataset.su === sigUnit));
+    toast(`악보를 누르면 ${UNITS.find(u => u[0] === sigUnit)[1]} 단위로 신호가 가요`);
+  });
   function scrollToBlock(i) {
     const b = $(`[data-blk="${i}"]`); if (!b) return;
     const top = b.getBoundingClientRect().top + scrollY - (perfOn() ? 6 : $('header.top').offsetHeight + 8);
@@ -2931,7 +2961,7 @@ function viewSetlistView() {
   }
   /* 받은 사람 화면: 해당 구간 마디를 깜빡이며 그 위치로 스크롤 */
   /* 해당 구간 마디를 깜빡임 (화면은 움직이지 않음). jump=true 일 때만 그 위치로 이동 */
-  function flashSection(i, a, b, color, jump, by, uid) {
+  function flashSection(i, a, b, color, jump, by, uid, note) {
     const el = $(`[data-score="${i}"]`); if (!el) { if (jump) scrollToBlock(i); return; }
     const NS = 'http://www.w3.org/2000/svg'; let firstY = null;
     const tag = uid || 'me';
@@ -2940,9 +2970,17 @@ function viewSetlistView() {
     el.querySelectorAll('svg').forEach(svg => {
       const { meas, lines } = measureGeometry(svg);
       const mk = (tg, at, front) => { const r = document.createElementNS(NS, tg); Object.entries({ stroke: 'none', ...at, 'pointer-events': 'none' }).forEach(([k, v]) => r.setAttribute(k, v)); r.classList.add('sec-hl', 'flashm'); r.dataset.u = tag; front ? svg.appendChild(r) : svg.insertBefore(r, svg.firstChild); setTimeout(() => r.remove(), ttl); return r; };
+      // 음표 신호: 그 음표에 동그란 표시 (마디는 아주 연하게)
+      let nbb = null;
+      if (note != null) svg.querySelectorAll(`.abcjs-mm${a}.abcjs-n${note}`).forEach(n => {
+        if (!/abcjs-(note|rest)\b/.test(n.getAttribute('class') || '')) return;
+        try { const q = n.getBBox(); nbb = nbb ? { x: Math.min(nbb.x, q.x), y: Math.min(nbb.y, q.y), x2: Math.max(nbb.x2, q.x + q.width), y2: Math.max(nbb.y2, q.y + q.height) } : { x: q.x, y: q.y, x2: q.x + q.width, y2: q.y + q.height }; } catch {}
+      });
+      if (nbb) { const c = color || '#f59e0b', pad = 6;
+        mk('rect', { x: nbb.x - pad, y: nbb.y - pad, width: nbb.x2 - nbb.x + pad * 2, height: nbb.y2 - nbb.y + pad * 2, rx: 10, fill: c, 'fill-opacity': .18, stroke: c, 'stroke-width': 2.2, class: 'flashnote' }, true); }
       secRuns(meas, lines, a, b).forEach((R, k) => { // 줄마다 상자 하나: 잠깐 또렷하게 → 연하게
         const y = R.L.y1 - 6, h = R.L.y2 - R.L.y1 + 12, c = color || '#f59e0b';
-        const box = mk('rect', { x: R.x1 - 3, y, width: Math.max(6, R.x2 - R.x1 + 6), height: h, rx: 8, fill: c, class: 'flashbox' });
+        const box = mk('rect', { x: R.x1 - 3, y, width: Math.max(6, R.x2 - R.x1 + 6), height: h, rx: 8, fill: c, class: nbb ? 'flashbox soft' : 'flashbox' });
         mk('rect', { x: R.x1 - 3, y, width: 4, height: h, rx: 2, fill: c });
         if (by && k === 0) { // 누가 보낸 신호인지 이름표
           const name = String(by).slice(0, 8), tw = [...name].reduce((w, ch) => w + (ch.charCodeAt(0) > 255 ? 12.5 : 7.5), 0) + 26;
@@ -2971,14 +3009,14 @@ function viewSetlistView() {
     const mine = m.uid && m.uid === myUid();
     if (m.kind === 'key' && !mine && cur.items[m.i] && m.key && cur.items[m.i].key !== m.key) { cur.items[m.i].key = m.key; renderOne(m.i); updateMeta(m.i); }
     if (perfOn()) perfAlert(m, mine); else if (!mine) showLiveMsg(m);
-    if (mine) { if (m.i != null && m.a != null) flashSection(m.i, m.a, m.b, m.color, false, '나', m.uid); return; }
+    if (mine) { if (m.i != null && m.a != null) flashSection(m.i, m.a, m.b, m.color, false, '나', m.uid, m.note); return; }
     lastMsg = m;
-    if (m.i != null && m.a != null) flashSection(m.i, m.a, m.b, m.color, false, m.by || '?', m.uid); // 화면을 강제로 움직이지 않음
+    if (m.i != null && m.a != null) flashSection(m.i, m.a, m.b, m.color, false, m.by || '?', m.uid, m.note); // 화면을 강제로 움직이지 않음
   }
   let lastMsg = null;
   // 사용자가 직접 누를 때만 이동
   function jumpTo(m) {
-    if (m && m.i != null && m.a != null) flashSection(m.i, m.a, m.b, m.color, true, m.by || '?', m.uid);
+    if (m && m.i != null && m.a != null) flashSection(m.i, m.a, m.b, m.color, true, m.by || '?', m.uid, m.note);
     else if (m && m.i != null) scrollToBlock(m.i);
   }
 
@@ -2992,6 +3030,7 @@ function viewSetlistView() {
     box.querySelector('.pnow').textContent = liveOn() ? `${isPractice() ? '🎵 연습' : '● LIVE'} · ${L.i + 1}. ${songTitle(L.i)}${st ? ' · ' + st : ''}` : '대기 중';
     box.classList.toggle('prac', isPractice());
     $('#pMenuBtn')?.classList.toggle('hidden', !canSignal());
+    $('#pUnit')?.classList.toggle('hidden', !canSignal());
   }
   function perfAlert(m, mine) {
     const box = $('#perfBox'); if (!box) return;
@@ -3021,7 +3060,7 @@ function viewSetlistView() {
         ${canEdit() ? '<button class="nav" data-lv="kd">키 −1</button><button class="nav" data-lv="ku">키 +1</button>' : ''}</div>
       <div class="row"><input type="text" id="pmTxt" placeholder="직접 입력"><button class="btn pri" id="pmSend" style="flex:none">보내기</button></div>
       <div class="row"><button class="btn sm" id="pmClose">닫기</button>${canEnd() ? `<button class="btn sm danger" id="pmEnd">${sessName()} 종료</button>` : ''}</div>
-      <p class="hint" style="margin:8px 0 0">악보의 송폼 칩이나 구간을 누르면 모두에게 「악보 확인」이 가요. 보낸 사람 이름이 함께 떠요.</p>`;
+      <p class="hint" style="margin:8px 0 0">송폼 칩을 누르면 그 구간, 악보를 누르면 위에서 고른 단위(구간·마디·음표)로 「확인」 신호가 가요. 보낸 사람 이름이 함께 떠요.</p>`;
     document.body.appendChild(mnu);
     mnu.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { sendCmd(CMDS[+b.dataset.c]); mnu.remove(); });
     mnu.querySelectorAll('[data-lv]').forEach(b => b.onclick = () => liveAction(b.dataset.lv));
@@ -3034,6 +3073,7 @@ function viewSetlistView() {
     const box = document.createElement('div'); box.className = 'perfbox'; box.id = 'perfBox';
     box.innerHTML = `<div class="pnow"></div><div class="pmsg">${canEdit() || mode === 'practice' || isPractice() ? '신호 준비 완료 · 악보 구간을 누르면 모두에게 가요' : '인도자의 알림이 여기에 떠요'}</div><div class="pby"></div>
       <div class="pbtns"><button class="pgo" id="pGoNow">📍 현재 위치</button><button class="pgo hidden" id="pGoMsg">↓ 알림 위치</button><span class="pwho" id="pWho"></span></div>
+      <div id="pUnit">${unitSeg()}</div>
       <button class="pmenu" id="pMenuBtn">신호 보내기 ▾</button>`;
     document.body.appendChild(box);
     const x = document.createElement('button'); x.className = 'perfx'; x.id = 'perfX'; x.textContent = '✕'; x.setAttribute('aria-label', '전체화면 끝내기');
@@ -3041,6 +3081,7 @@ function viewSetlistView() {
     const pi = document.createElement('button'); pi.className = 'perfx perfink inkbtn' + (inkState.on ? ' on' : ''); pi.id = 'perfInk'; pi.textContent = '✏️'; pi.setAttribute('aria-label', '필기');
     document.body.appendChild(pi); pi.onclick = () => inkMode(!inkState.on);
     if ($('#pMenuBtn')) $('#pMenuBtn').onclick = openPerfMenu;
+    bindUnit(box);
     $('#pGoNow').onclick = () => { const L = cur.live; if (L && liveOn()) { const sg = Store.get('songs', cur.items[L.i]?.songId); const sec = L.j >= 0 ? secForLabel(sg, parseForm(cur.items[L.i].form)[L.j]) : null; sec ? flashSection(L.i, sec.start, sec.end, secColor(sec.label), true) : scrollToBlock(L.i); } };
     $('#pGoMsg').onclick = () => jumpTo(lastMsg);
     drawPresence();
@@ -3091,8 +3132,10 @@ function viewSetlistView() {
         ctl = document.createElement('div'); ctl.className = 'livectl' + (isPractice() ? ' prac' : ''); ctl.id = 'liveCtl';
         ctl.innerHTML = `<button data-lv="prev" aria-label="이전 구간">◀</button><div class="now" id="lvNow"></div><button data-lv="next" aria-label="다음 구간">▶</button>
           ${canEdit() ? '<button class="k" data-lv="kd">키−</button><button class="k" data-lv="ku">키+</button>' : ''}<button data-lv="msg" aria-label="알림 보내기">💬</button>${canEnd() ? `<button data-lv="end" aria-label="${sessName()} 종료">■</button>` : ''}`;
+        ctl.insertAdjacentHTML('afterbegin', `<div class="lcunit">${unitSeg()}</div>`);
         document.body.appendChild(ctl);
         ctl.querySelectorAll('[data-lv]').forEach(b => b.onclick = () => liveAction(b.dataset.lv));
+        bindUnit(ctl);
       }
       const st = L.j >= 0 ? parseForm(cur.items[L.i]?.form)[L.j] : '—';
       $('#lvNow').innerHTML = `${L.i + 1}. ${esc(songTitle(L.i))}<small>지금 ${esc(st || '—')} · Key ${esc(cur.items[L.i]?.key || Store.get('songs', cur.items[L.i]?.songId)?.key || '-')}</small>`;
