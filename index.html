@@ -535,6 +535,16 @@ header.top{background:var(--navy);box-shadow:0 1px 0 rgba(255,255,255,.06),0 6px
 .authcard h2{font-size:21px;letter-spacing:-.6px}
 .flashbox{fill-opacity:.1;animation:flashFade 1.8s ease-out both}
 @keyframes flashFade{0%{fill-opacity:.05}12%{fill-opacity:.28}35%{fill-opacity:.24}100%{fill-opacity:.1}}
+.startrow{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.startb{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:12px 14px;border-radius:14px;text-align:left;border:0}
+.startb b{font-size:15px;font-weight:800}.startb small{font-size:11.5px;opacity:.85;font-weight:600}
+.startb.prac{background:#ecfdf5;color:#065f46;box-shadow:inset 0 0 0 1.5px #a7f3d0}
+.startb.live{background:var(--pri);color:#fff;box-shadow:0 8px 20px -10px rgba(63,75,209,.8)}
+#joinBtn.prac{background:#059669}
+#liveBar.prac{background:linear-gradient(90deg,#047857,#059669)}
+.perfbox.prac .pnow{color:#059669}
+.livectl.prac{background:#064e3b}
+.flashtag{animation:fadeIn .25s ease-out both}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -1995,13 +2005,13 @@ function checkLiveStart() {
   if (['song-edit', 'setlist-edit'].includes(state.view)) { // 편집 중이면 강제로 옮기지 않고 알려만 줌
     liveInvite(L, join); return;
   }
-  toast(`${L.live.by || '인도자'}님이 「${L.title}」 라이브를 시작했어요`, 3500);
+  toast(`${L.live.by || '인도자'}님이 「${L.title}」 ${L.live.mode === 'practice' ? '연습' : '라이브'}을 시작했어요`, 3500);
   join();
 }
 function liveInvite(L, join) {
   $('#liveInvite')?.remove();
   const d = document.createElement('div'); d.id = 'liveInvite'; d.className = 'liveinv';
-  d.innerHTML = `<span><b>🔴 라이브 시작</b> ${esc(L.title || '')}</span><button class="btn sm pri">참여</button><button class="btn sm" aria-label="닫기">✕</button>`;
+  d.innerHTML = `<span><b>${L.live.mode === 'practice' ? '🎵 연습 시작' : '🔴 라이브 시작'}</b> ${esc(L.title || '')}</span><button class="btn sm pri">참여</button><button class="btn sm" aria-label="닫기">✕</button>`;
   document.body.appendChild(d);
   const [ok, no] = d.querySelectorAll('button');
   ok.onclick = () => { d.remove(); join(); }; no.onclick = () => d.remove();
@@ -2768,7 +2778,11 @@ function viewSetlistView() {
       </div>
       <div class="status-msg" id="pdfMsg"></div>
       <div class="who-row" id="slWho"></div>
-      <button class="btn block acc" id="liveBtn" style="margin-top:10px">▶ 시작 (전체화면)</button>
+      <div class="startrow" id="startRow">
+        <button class="btn startb prac" id="pracBtn"><b>🎵 연습</b><small>모두가 신호를 보낼 수 있어요</small></button>
+        <button class="btn startb live" id="liveBtn"><b>${canEdit() ? '🔴 예배 라이브' : '▶ 전체화면'}</b><small>${canEdit() ? '인도자·메인건반만 신호' : '악보만 크게 보기'}</small></button>
+      </div>
+      <button class="btn block acc hidden" id="joinBtn" style="margin-top:10px"></button>
     </div>
     <div id="blocks"></div>`;
   $('#back').onclick = () => go('setlists');
@@ -2827,7 +2841,7 @@ function viewSetlistView() {
     if (!song.abc) { el.innerHTML = '<div class="empty" style="padding:14px">악보 없음</div>'; return; }
     const [abc, o] = setlistScoreArgs(song, it, false);
     if (Settings.get().screenBreaks) { const br = Settings.get().pdfSongs?.[sl.id]?.[i]?.breaks; if (br) o.breaks = br; }
-    if (canEdit()) o.onClick = (e, n, cls) => { if (!inkState.on) scoreTap(i, cls); };
+    o.onClick = (e, n, cls) => { if (!inkState.on && canSignal()) scoreTap(i, cls); };
     inkAttach(el, renderScore(el, abc, o), song.id, sl.id);
   };
   const drawForm = i => {
@@ -2841,7 +2855,7 @@ function viewSetlistView() {
       const L = liveOn() ? cur.live : null;
       box.querySelectorAll('.chip').forEach((c, j) => {
         if (L && L.i === i && L.j === j) c.classList.add('now');
-        if (L && canEdit()) c.onclick = () => chipCheck(i, j);
+        if (L && canSignal()) c.onclick = () => chipCheck(i, j);
       });
     }
     const t = $(`[data-ftxt="${i}"]`); if (t && document.activeElement !== t) t.value = cur.items[i].form || '';
@@ -2868,6 +2882,11 @@ function viewSetlistView() {
   });
   /* ---------- 라이브 (예배 중 실시간 변경) ---------- */
   function liveOn() { const L = cur.live; return !!(L && L.on && Date.now() - (L.at || 0) < 8 * 3600e3); }
+  /* 연습: 누구나 신호 · 라이브(예배): 인도자·메인건반만 */
+  function isPractice() { return liveOn() && cur.live.mode === 'practice'; }
+  function canSignal() { return liveOn() && (canEdit() || cur.live.mode === 'practice'); }
+  function canEnd() { return canEdit() || (isPractice() && cur.live.byUid === (Store.user?.uid || 'local')); }
+  function sessName() { return isPractice() ? '연습' : '라이브'; }
   const stops = () => (cur.items || []).flatMap((it, i) => { const f = parseForm(it.form); return f.length ? f.map((l, j) => ({ i, j, l })) : [{ i, j: -1, l: '' }]; });
   const songTitle = i => Store.get('songs', cur.items[i]?.songId)?.title || '';
   const me = () => (Store.members.find(m => m.uid === Store.user?.uid)?.name) || Settings.get().myName || '';
@@ -2912,17 +2931,30 @@ function viewSetlistView() {
   }
   /* 받은 사람 화면: 해당 구간 마디를 깜빡이며 그 위치로 스크롤 */
   /* 해당 구간 마디를 깜빡임 (화면은 움직이지 않음). jump=true 일 때만 그 위치로 이동 */
-  function flashSection(i, a, b, color, jump) {
+  function flashSection(i, a, b, color, jump, by, uid) {
     const el = $(`[data-score="${i}"]`); if (!el) { if (jump) scrollToBlock(i); return; }
     const NS = 'http://www.w3.org/2000/svg'; let firstY = null;
-    $$('.flashm').forEach(r => r.remove());
+    const tag = uid || 'me';
+    $$('.flashm').forEach(r => { if (r.dataset.u === tag || !by) r.remove(); }); // 같은 사람의 이전 신호만 지움 → 여러 사람 신호가 함께 보임
+    const ttl = by ? 9000 : 6500;
     el.querySelectorAll('svg').forEach(svg => {
       const { meas, lines } = measureGeometry(svg);
-      const mkR = at => { const r = document.createElementNS(NS, 'rect'); Object.entries({ ...at, stroke: 'none', 'pointer-events': 'none' }).forEach(([k, v]) => r.setAttribute(k, v)); r.classList.add('sec-hl', 'flashm'); svg.insertBefore(r, svg.firstChild); setTimeout(() => r.remove(), 6500); return r; };
-      secRuns(meas, lines, a, b).forEach(R => { // 줄마다 상자 하나: 잠깐 또렷하게 → 연하게
+      const mk = (tg, at, front) => { const r = document.createElementNS(NS, tg); Object.entries({ stroke: 'none', ...at, 'pointer-events': 'none' }).forEach(([k, v]) => r.setAttribute(k, v)); r.classList.add('sec-hl', 'flashm'); r.dataset.u = tag; front ? svg.appendChild(r) : svg.insertBefore(r, svg.firstChild); setTimeout(() => r.remove(), ttl); return r; };
+      secRuns(meas, lines, a, b).forEach((R, k) => { // 줄마다 상자 하나: 잠깐 또렷하게 → 연하게
         const y = R.L.y1 - 6, h = R.L.y2 - R.L.y1 + 12, c = color || '#f59e0b';
-        const box = mkR({ x: R.x1 - 3, y, width: Math.max(6, R.x2 - R.x1 + 6), height: h, rx: 8, fill: c, class: 'flashbox' });
-        mkR({ x: R.x1 - 3, y, width: 4, height: h, rx: 2, fill: c });
+        const box = mk('rect', { x: R.x1 - 3, y, width: Math.max(6, R.x2 - R.x1 + 6), height: h, rx: 8, fill: c, class: 'flashbox' });
+        mk('rect', { x: R.x1 - 3, y, width: 4, height: h, rx: 2, fill: c });
+        if (by && k === 0) { // 누가 보낸 신호인지 이름표
+          const name = String(by).slice(0, 8), tw = [...name].reduce((w, ch) => w + (ch.charCodeAt(0) > 255 ? 12.5 : 7.5), 0) + 26;
+          let bx = Math.max(2, R.x2 - tw + 3); const by2 = y + 3;
+          // 같은 자리에 다른 사람 이름표가 있으면 왼쪽으로 나란히
+          svg.querySelectorAll('rect.flashtag').forEach(o => { if (Math.abs(+o.getAttribute('y') - by2) < 4 && o.dataset.u !== tag) bx = Math.min(bx, +o.getAttribute('x') - tw - 4); });
+          bx = Math.max(2, bx);
+          mk('rect', { x: bx, y: by2, width: tw, height: 19, rx: 9.5, fill: '#fff', stroke: c, 'stroke-width': 1.5, class: 'flashtag' }, true);
+          mk('circle', { cx: bx + 10, cy: by2 + 9.5, r: 4, fill: c, class: 'flashtag' }, true);
+          const t = mk('text', { x: bx + 18, y: by2 + 13.6, fill: '#0f172a', style: 'font:800 11.5px Pretendard,Helvetica,Arial,sans-serif', class: 'flashtag' }, true);
+          t.textContent = name;
+        }
         if (firstY == null) { const bb = box.getBoundingClientRect(); firstY = bb.top + scrollY; }
       });
     });
@@ -2939,14 +2971,14 @@ function viewSetlistView() {
     const mine = m.uid && m.uid === myUid();
     if (m.kind === 'key' && !mine && cur.items[m.i] && m.key && cur.items[m.i].key !== m.key) { cur.items[m.i].key = m.key; renderOne(m.i); updateMeta(m.i); }
     if (perfOn()) perfAlert(m, mine); else if (!mine) showLiveMsg(m);
-    if (mine) return;
+    if (mine) { if (m.i != null && m.a != null) flashSection(m.i, m.a, m.b, m.color, false, '나', m.uid); return; }
     lastMsg = m;
-    if (m.i != null && m.a != null) flashSection(m.i, m.a, m.b, m.color, false); // 화면을 강제로 움직이지 않음
+    if (m.i != null && m.a != null) flashSection(m.i, m.a, m.b, m.color, false, m.by || '?', m.uid); // 화면을 강제로 움직이지 않음
   }
   let lastMsg = null;
   // 사용자가 직접 누를 때만 이동
   function jumpTo(m) {
-    if (m && m.i != null && m.a != null) flashSection(m.i, m.a, m.b, m.color, true);
+    if (m && m.i != null && m.a != null) flashSection(m.i, m.a, m.b, m.color, true, m.by || '?', m.uid);
     else if (m && m.i != null) scrollToBlock(m.i);
   }
 
@@ -2957,7 +2989,9 @@ function viewSetlistView() {
   function perfNow() {
     const L = cur.live || {}, box = $('#perfBox'); if (!box) return;
     const st = liveOn() && L.j >= 0 ? parseForm(cur.items[L.i]?.form)[L.j] : '';
-    box.querySelector('.pnow').textContent = liveOn() ? `● ${L.i + 1}. ${songTitle(L.i)}${st ? ' · ' + st : ''}` : '라이브 대기 중';
+    box.querySelector('.pnow').textContent = liveOn() ? `${isPractice() ? '🎵 연습' : '● LIVE'} · ${L.i + 1}. ${songTitle(L.i)}${st ? ' · ' + st : ''}` : '대기 중';
+    box.classList.toggle('prac', isPractice());
+    $('#pMenuBtn')?.classList.toggle('hidden', !canSignal());
   }
   function perfAlert(m, mine) {
     const box = $('#perfBox'); if (!box) return;
@@ -2984,23 +3018,23 @@ function viewSetlistView() {
     mnu.style.top = ($('#perfBox').getBoundingClientRect().bottom + 8) + 'px';
     mnu.innerHTML = `<div class="g">${CMDS.map((c, k) => `<button data-c="${k}">${esc(c[0])}</button>`).join('')}
         <button class="nav" data-lv="prev">◀ 이전 구간</button><button class="nav" data-lv="next">다음 구간 ▶</button>
-        <button class="nav" data-lv="kd">키 −1</button><button class="nav" data-lv="ku">키 +1</button></div>
+        ${canEdit() ? '<button class="nav" data-lv="kd">키 −1</button><button class="nav" data-lv="ku">키 +1</button>' : ''}</div>
       <div class="row"><input type="text" id="pmTxt" placeholder="직접 입력"><button class="btn pri" id="pmSend" style="flex:none">보내기</button></div>
-      <div class="row"><button class="btn sm" id="pmClose">닫기</button><button class="btn sm danger" id="pmEnd">라이브 종료</button></div>
-      <p class="hint" style="margin:8px 0 0">악보의 송폼 칩이나 구간을 누르면 팀원에게 「악보 확인」이 가요.</p>`;
+      <div class="row"><button class="btn sm" id="pmClose">닫기</button>${canEnd() ? `<button class="btn sm danger" id="pmEnd">${sessName()} 종료</button>` : ''}</div>
+      <p class="hint" style="margin:8px 0 0">악보의 송폼 칩이나 구간을 누르면 모두에게 「악보 확인」이 가요. 보낸 사람 이름이 함께 떠요.</p>`;
     document.body.appendChild(mnu);
     mnu.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { sendCmd(CMDS[+b.dataset.c]); mnu.remove(); });
     mnu.querySelectorAll('[data-lv]').forEach(b => b.onclick = () => liveAction(b.dataset.lv));
     mnu.querySelector('#pmSend').onclick = () => { const t = mnu.querySelector('#pmTxt').value.trim(); if (t) { pushLive({ on: true, msg: mkMsg(t, { kind: 'cmd', i: cur.live?.i }) }); mnu.remove(); } };
     mnu.querySelector('#pmClose').onclick = () => mnu.remove();
-    mnu.querySelector('#pmEnd').onclick = async () => { if (await ask('라이브를 종료할까요?\n모든 팀원의 진행 화면이 닫혀요.', { ok: '종료', danger: true })) { cur.live = { ...(cur.live || {}), on: false }; Store.setLive(cur.id, cur.live); updateLive(null, true); perfNow(); mnu.remove(); } };
+    const pe = mnu.querySelector('#pmEnd'); if (pe) pe.onclick = async () => { if (await ask(`${sessName()}을 종료할까요?\n모든 팀원의 진행 화면이 닫혀요.`, { ok: '종료', danger: true })) { cur.live = { ...(cur.live || {}), on: false, endBy: myUid() }; Store.setLive(cur.id, cur.live); updateLive(null, true); perfNow(); mnu.remove(); } };
   }
-  async function enterPerf() {
+  async function enterPerf(mode) {
     document.body.classList.add('perf');
     const box = document.createElement('div'); box.className = 'perfbox'; box.id = 'perfBox';
-    box.innerHTML = `<div class="pnow"></div><div class="pmsg">${canEdit() ? '알림 준비 완료' : '인도자의 알림이 여기에 떠요'}</div><div class="pby"></div>
+    box.innerHTML = `<div class="pnow"></div><div class="pmsg">${canEdit() || mode === 'practice' || isPractice() ? '신호 준비 완료 · 악보 구간을 누르면 모두에게 가요' : '인도자의 알림이 여기에 떠요'}</div><div class="pby"></div>
       <div class="pbtns"><button class="pgo" id="pGoNow">📍 현재 위치</button><button class="pgo hidden" id="pGoMsg">↓ 알림 위치</button><span class="pwho" id="pWho"></span></div>
-      ${canEdit() ? '<button class="pmenu" id="pMenuBtn">명령 보내기 ▾</button>' : ''}`;
+      <button class="pmenu" id="pMenuBtn">신호 보내기 ▾</button>`;
     document.body.appendChild(box);
     const x = document.createElement('button'); x.className = 'perfx'; x.id = 'perfX'; x.textContent = '✕'; x.setAttribute('aria-label', '전체화면 끝내기');
     document.body.appendChild(x); x.onclick = exitPerf;
@@ -3012,13 +3046,13 @@ function viewSetlistView() {
     drawPresence();
     try { if (document.documentElement.requestFullscreen && !document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch {}
     try { if (navigator.wakeLock) perfWake = await navigator.wakeLock.request('screen'); } catch {}
-    if (canEdit() && !liveOn()) { const f = stops()[0]; pushLive({ on: true, i: f ? f.i : 0, j: f ? f.j : -1, startedAt: Date.now(), byUid: myUid() }); }
+    if (mode && !liveOn() && (mode === 'practice' || canEdit())) { const f = stops()[0]; pushLive({ on: true, mode, i: f ? f.i : 0, j: f ? f.j : -1, startedAt: Date.now(), byUid: myUid(), msg: null }); }
     if (liveOn()) markLiveSeen(cur.id, cur.live.startedAt);
     perfNow(); rerenderScores && rerenderScores();
   }
   async function exitPerf() {
     if (liveOn()) markLiveSeen(cur.id, cur.live.startedAt);
-    if (canEdit() && liveOn() && await ask('라이브도 종료할까요?\n[계속하기]를 누르면 라이브는 이어져요.', { ok: '종료', no: '계속하기', danger: true })) { cur.live = { ...(cur.live || {}), on: false }; Store.setLive(cur.id, cur.live); }
+    if (canEnd() && liveOn() && await ask(`${sessName()}도 종료할까요?\n[계속하기]를 누르면 ${sessName()}은 이어져요.`, { ok: '종료', no: '계속하기', danger: true })) { cur.live = { ...(cur.live || {}), on: false, endBy: myUid() }; Store.setLive(cur.id, cur.live); }
     leavePerf(); updateLive(null, true); rerenderScores && rerenderScores();
   }
   let seenMsg = cur.live?.msg?.at || 0;
@@ -3034,26 +3068,29 @@ function viewSetlistView() {
   presenceHook = drawPresence;
   function updateLive(prev, local) {
     const on = liveOn(), L = cur.live || {};
-    if (prev && prev.on && !on && perfOn() && !canEdit()) { leavePerf(); toast('인도자가 라이브를 마쳤어요'); }
-    document.body.classList.toggle('live-on', on && canEdit());
+    if (prev && prev.on && !on && perfOn() && !local && L.endBy !== myUid()) { leavePerf(); toast(prev.mode === 'practice' ? '연습이 끝났어요' : '인도자가 라이브를 마쳤어요'); }
+    document.body.classList.toggle('live-on', on && canSignal());
     drawPresence();
     const bar = $('#liveBar'); bar.classList.toggle('on', on);
 
     if (on) {
       const st = L.j >= 0 ? parseForm(cur.items[L.i]?.form)[L.j] : '';
-      $('#liveTxt').textContent = `LIVE · ${L.i + 1}. ${songTitle(L.i)}${st ? ' · ' + st : ''}`;
+      $('#liveTxt').textContent = `${isPractice() ? '연습 중' : 'LIVE'} · ${L.i + 1}. ${songTitle(L.i)}${st ? ' · ' + st : ''}`;
     }
-    $('#liveBtn').textContent = on ? (canEdit() ? '▶ 전체화면으로 진행 (라이브 중)' : '▶ 전체화면으로 보기 (라이브 중)') : '▶ 시작 (전체화면)';
+    bar.classList.toggle('prac', isPractice());
+    $('#startRow').classList.toggle('hidden', on);
+    const jb = $('#joinBtn'); jb.classList.toggle('hidden', !on); jb.classList.toggle('prac', isPractice());
+    jb.textContent = on ? `▶ 전체화면으로 참여 (${isPractice() ? '🎵 연습 중 · 누구나 신호' : '🔴 라이브 중'})` : '';
     perfNow();
     $$('[data-blk]').forEach(b => b.classList.toggle('livecur', on && +b.dataset.blk === L.i));
     (cur.items || []).forEach((it, i) => drawForm(i));
     // 진행 패널 (인도자·메인건반)
     let ctl = $('#liveCtl');
-    if (on && canEdit() && !perfOn()) {
+    if (on && canSignal() && !perfOn()) {
       if (!ctl) {
-        ctl = document.createElement('div'); ctl.className = 'livectl'; ctl.id = 'liveCtl';
+        ctl = document.createElement('div'); ctl.className = 'livectl' + (isPractice() ? ' prac' : ''); ctl.id = 'liveCtl';
         ctl.innerHTML = `<button data-lv="prev" aria-label="이전 구간">◀</button><div class="now" id="lvNow"></div><button data-lv="next" aria-label="다음 구간">▶</button>
-          <button class="k" data-lv="kd">키−</button><button class="k" data-lv="ku">키+</button><button data-lv="msg" aria-label="알림 보내기">💬</button><button data-lv="end" aria-label="라이브 종료">■</button>`;
+          ${canEdit() ? '<button class="k" data-lv="kd">키−</button><button class="k" data-lv="ku">키+</button>' : ''}<button data-lv="msg" aria-label="알림 보내기">💬</button>${canEnd() ? `<button data-lv="end" aria-label="${sessName()} 종료">■</button>` : ''}`;
         document.body.appendChild(ctl);
         ctl.querySelectorAll('[data-lv]').forEach(b => b.onclick = () => liveAction(b.dataset.lv));
       }
@@ -3073,6 +3110,7 @@ function viewSetlistView() {
       const x = all[k]; if (x) setLive(x.i, x.j); return;
     }
     if (a === 'kd' || a === 'ku') {
+      if (!canEdit()) return;
       const it = cur.items[L.i]; if (!it) return;
       const song = Store.get('songs', it.songId);
       it.key = shiftKey(it.key || song?.key, a === 'ku' ? 1 : -1);
@@ -3081,11 +3119,11 @@ function viewSetlistView() {
       pushLive({ msg: mkMsg(`키 ${a === 'ku' ? '업' : '다운'} → ${it.key}`, { kind: 'key', i: L.i, key: it.key }) });
       return;
     }
-    if (a === 'end') { if (await ask('라이브를 종료할까요?\n모든 팀원의 진행 화면이 닫혀요.', { ok: '종료', danger: true })) { cur.live = { ...(cur.live || {}), on: false }; Store.setLive(cur.id, cur.live); updateLive(null, true); } return; }
+    if (a === 'end') { if (!canEnd()) return; if (await ask(`${sessName()}을 종료할까요?\n모든 팀원의 진행 화면이 닫혀요.`, { ok: '종료', danger: true })) { cur.live = { ...(cur.live || {}), on: false, endBy: myUid() }; Store.setLive(cur.id, cur.live); updateLive(null, true); } return; }
     if (a === 'msg') {
       const m = document.createElement('div'); m.className = 'modal';
       const presets = ['C 한 번 더', '후렴 반복', '브릿지로', '처음부터', '키 업', '천천히', '빠르게', '조용히', '마무리', '기도 반주'];
-      m.innerHTML = `<div class="sheet"><div class="bar" style="margin:0"><b>팀 전체에 알림</b><div class="sp"></div><button class="btn sm" data-x>닫기</button></div>
+      m.innerHTML = `<div class="sheet"><div class="bar" style="margin:0"><b>팀 전체에 ${isPractice() ? '신호' : '알림'}</b><div class="sp"></div><button class="btn sm" data-x>닫기</button></div>
         <div class="chips" style="margin-top:10px">${presets.map(t => `<button type="button" class="chip" style="background:#be123c" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>
         <div class="row" style="margin-top:10px"><input type="text" id="lvTxt" placeholder="직접 입력"><button class="btn pri" id="lvSend" style="flex:none">보내기</button></div></div>`;
       document.body.appendChild(m);
@@ -3100,7 +3138,9 @@ function viewSetlistView() {
     const key = it.key || song.key, bpm = it.tempo || song.tempo;
     el.textContent = `${key ? 'Key ' + key : ''}${bpm ? ' · ♩=' + bpm : ''}`;
   };
-  $('#liveBtn').onclick = () => enterPerf();
+  $('#liveBtn').onclick = () => enterPerf(canEdit() ? 'live' : null);
+  $('#pracBtn').onclick = () => enterPerf('practice');
+  $('#joinBtn').onclick = () => enterPerf();
 
   // 다른 사람이 바꾼 내용 실시간 반영
   viewHook = () => {
