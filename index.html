@@ -631,6 +631,27 @@ body.perf .formline .chip{flex:none;font-size:12.5px;padding:5px 9px}
 body.perf .perfbox{top:calc(env(safe-area-inset-top) + 58px)} /* 송폼 줄 아래로 */
 body.perf .songblock .formline{min-height:44px;box-sizing:border-box;display:flex;align-items:center}
 body.perf .songblock .formline .formrow{flex:1;min-width:0}
+/* 알림창 접기 */
+.perfbox .pmini,.perfbox .pfold{display:none}
+.perfbox:not(.mini) .pfold{display:block;position:absolute;top:6px;right:8px;border:0;background:rgba(255,255,255,.14);color:#fff;font:800 11.5px var(--font);border-radius:999px;padding:5px 9px;cursor:pointer}
+.perfbox:not(.mini) .pnow{padding-right:58px}
+.perfbox.mini{width:auto;max-width:min(72vw,300px);padding:0;border-radius:999px;cursor:pointer}
+.perfbox.mini>*:not(.pmini):not(.pmsg){display:none!important}
+.perfbox.mini .pmini{display:flex;align-items:center;gap:7px;border:0;background:none;color:#fff;font:800 13px var(--font);padding:9px 14px;min-height:40px;cursor:pointer}
+.perfbox.mini .pdot{width:8px;height:8px;border-radius:50%;background:#94a3b8;flex:none}
+.perfbox.mini.prac .pdot{background:#34d399}.perfbox.mini:not(.prac) .pdot{background:#a5b4fc}
+.perfbox.mini.unread .pdot{background:#f43f5e;box-shadow:0 0 0 3px rgba(244,63,94,.3)}
+.perfbox.mini .pmsg{display:none}
+.perfbox.mini.hot .pmsg,.perfbox.mini.chk .pmsg{display:block;font-size:13.5px;margin:0;padding:0 14px 9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.perfbox.mini.hot,.perfbox.mini.chk{border-radius:16px}
+.perfbox.mini.hot .pmini,.perfbox.mini.chk .pmini{padding-bottom:2px}
+.perfbox.mini{display:flex;flex-direction:column;align-items:flex-start}
+.perfbox.mini .pmini *{background:none!important;color:#fff!important;padding:0!important;border:0!important;box-shadow:none!important}
+.perfbox.mini .pmini .pdot{background:#a5b4fc!important;width:8px;height:8px}
+.perfbox.mini.prac .pmini .pdot{background:#34d399!important}
+.perfbox.mini.unread .pmini .pdot{background:#f43f5e!important}
+.perfbox.mini.hot .pmsg,.perfbox.mini.chk .pmsg{text-align:left;max-width:100%}
+body.perf main{padding-top:calc(env(safe-area-inset-top) + 54px)}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -3460,8 +3481,10 @@ function viewSetlistView() {
     const box = $('#perfBox'); if (!box) return;
     box.querySelector('.pmsg').textContent = mine ? `보냄 ✓ ${m.text}` : m.text;
     box.querySelector('.pby').textContent = mine ? '' : (m.by || '');
+    const mt = box.querySelector('.pmt'); if (mt) { mt.textContent = mine ? '보냄 ✓' : (m.by || '알림'); clearTimeout(perfAlert._m); perfAlert._m = setTimeout(() => mt.textContent = '알림', isPractice() ? 3000 : 9000); }
     $('#pGoMsg')?.classList.toggle('hidden', mine || m.i == null);
     box.classList.remove('hot', 'chk'); void box.offsetWidth;
+    if (!mine && box.classList.contains('mini')) box.classList.add('unread');
     if (!mine) {
       box.classList.add(m.kind === 'check' ? 'chk' : 'hot');
       try { navigator.vibrate && navigator.vibrate(m.kind === 'check' ? 150 : [150, 80, 150]); } catch {}
@@ -3494,8 +3517,9 @@ function viewSetlistView() {
   }
   async function enterPerf(mode) {
     document.body.classList.add('perf');
-    const box = document.createElement('div'); box.className = 'perfbox'; box.id = 'perfBox';
-    box.innerHTML = `<div class="pnow"></div><div class="pmsg">${canEdit() || mode === 'practice' || isPractice() ? '신호 준비 완료 · 악보 구간을 누르면 모두에게 가요' : '인도자의 알림이 여기에 떠요'}</div><div class="pby"></div>
+    const box = document.createElement('div'); box.className = 'perfbox' + (Settings.get().perfBoxOpen ? '' : ' mini'); box.id = 'perfBox';
+    box.innerHTML = `<button class="pmini" id="pMini" aria-label="알림창 열기"><span class="pdot"></span><span class="pmt">알림</span></button>
+      <button class="pfold" id="pFold" aria-label="알림창 접기">접기 ▴</button><div class="pnow"></div><div class="pmsg">${canEdit() || mode === 'practice' || isPractice() ? '신호 준비 완료 · 악보 구간을 누르면 모두에게 가요' : '인도자의 알림이 여기에 떠요'}</div><div class="pby"></div>
       <div class="pbtns"><button class="pgo" id="pGoNow">📍 현재 위치</button><button class="pgo hidden" id="pGoMsg">↓ 알림 위치</button><span class="pwho" id="pWho"></span></div>
       <div id="pUnit">${unitSeg()}</div>
       <button class="pmenu" id="pMenuBtn">신호 보내기 ▾</button>`;
@@ -3506,6 +3530,11 @@ function viewSetlistView() {
     document.body.appendChild(pi); pi.onclick = () => inkMode(!inkState.on);
     if ($('#pMenuBtn')) $('#pMenuBtn').onclick = openPerfMenu;
     bindUnit(box);
+    /* 알림창: 평소엔 작은 버튼으로 접어 두고, 누르면 펼침 */
+    const setMini = on => { box.classList.toggle('mini', on); if (!on) box.classList.remove('unread'); Settings.set({ perfBoxOpen: !on }); };
+    $('#pMini').onclick = e => { e.stopPropagation(); setMini(false); };
+    $('#pFold').onclick = e => { e.stopPropagation(); setMini(true); $('#perfMenu')?.remove(); };
+    box.addEventListener('click', e => { if (box.classList.contains('mini') && !e.target.closest('#pMini')) setMini(false); });
     $('#pGoNow').onclick = () => { const L = cur.live; if (L && liveOn()) { const sg = Store.get('songs', cur.items[L.i]?.songId); const sec = L.j >= 0 ? secForLabel(sg, parseForm(cur.items[L.i].form)[L.j]) : null; sec ? flashSection(L.i, sec.start, sec.end, secColor(sec.label), true) : scrollToBlock(L.i); } };
     $('#pGoMsg').onclick = () => jumpTo(lastMsg);
     drawPresence();
