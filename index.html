@@ -613,6 +613,24 @@ h1,h2,h3,.phead h1{font-family:var(--font);font-weight:900;letter-spacing:-.6px}
 .kflash{background:#EEEBF7!important;transform:scale(.96)}
 #nbUndo:disabled{opacity:.35}
 .dlg.keys .dbox2{text-align:left}.dlg.keys .dbox2 h3{text-align:center}.dlg.keys .dbox2 p{font-size:13.5px;margin:0;padding:5px 2px;border-bottom:1px solid #f1eff6;color:#1E1B2E;white-space:pre}
+.keybtn{align-self:flex-end;height:44px;white-space:nowrap;font-weight:800;color:#4B3F8F;background:#EEEBF7;border:0}
+.keysheet{text-align:left}.keysheet h3,.keysheet>p,.keysheet .dic{text-align:center}
+.ksl{display:block;margin:12px 0 10px;font-size:13px;font-weight:800;color:#6b6785}.ksl select{width:100%;margin-top:6px;font-size:17px;font-weight:800}
+.ksopt{display:flex;flex-direction:column;gap:8px}
+.kso{display:flex;flex-direction:column;gap:2px;text-align:left;border:1.5px solid #e2dfee;background:#fff;border-radius:14px;padding:11px 13px;cursor:pointer}
+.kso b{font-size:14.5px;color:#1E1B2E}.kso small{font-size:12.5px;color:#6b6785;line-height:1.4}
+.kso.on{border-color:#4B3F8F;background:#F3F1FA;box-shadow:0 0 0 3px rgba(75,63,143,.12)}
+/* 송폼 고정 */
+.songblock .formline{position:sticky;top:var(--stickTop,0px);z-index:6;background:rgba(255,255,255,.94);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);margin:4px -14px 0;padding:6px 14px;border-radius:0 0 12px 12px}
+.songblock .formline:has(.formedit:not(.hidden)){position:static}
+body.perf .songblock .formline{margin:2px -6px 0;padding:calc(env(safe-area-inset-top) + 8px) calc(var(--stickPad,0px) + 6px) 8px 100px;box-shadow:0 6px 10px -8px rgba(15,23,42,.25)}
+body.perf .formline .formlbl{display:none}
+body.perf .formline .chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-bottom:1px}
+body.perf .formline .chips::-webkit-scrollbar{display:none}
+body.perf .formline .chip{flex:none;font-size:12.5px;padding:5px 9px}
+body.perf .perfbox{top:calc(env(safe-area-inset-top) + 58px)} /* 송폼 줄 아래로 */
+body.perf .songblock .formline{min-height:44px;box-sizing:border-box;display:flex;align-items:center}
+body.perf .songblock .formline .formrow{flex:1;min-width:0}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -753,6 +771,15 @@ function tapGuard(el) {
   return g;
 }
 const isTap = el => { const g = el?._tg; return !!g && g.ok && Date.now() - (g.upAt || 0) < 500; };
+/* 송폼 줄을 화면 위에 붙여 두기: 위쪽 막대 높이만큼 아래에 (전체화면에서는 알림칸 옆) */
+function updateStick() {
+  const root = document.documentElement;
+  if (document.body.classList.contains('perf')) { root.style.setProperty('--stickTop', '0px'); root.style.setProperty('--stickPad', '0px'); return; }
+  const h = $('header.top')?.offsetHeight || 0, bar = $('main .bar');
+  root.style.setProperty('--stickTop', (h + (bar ? bar.offsetHeight : 0) - 1) + 'px'); root.style.setProperty('--stickPad', '0px');
+}
+addEventListener('resize', updateStick);
+new MutationObserver(() => requestAnimationFrame(updateStick)).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 const today = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
 
@@ -1038,6 +1065,66 @@ function semitones(from, to) {
   const a = parseKey(from), b = parseKey(to); if (!a || !b) return 0;
   let d = ((b.pc - a.pc) % 12 + 12) % 12; if (d > 6) d -= 12; return d;
 }
+/* ---------- 조성 바꾸기 ---------- */
+const FLAT_KEYS = ['F', 'Bb', 'Eb', 'Ab', 'Db', 'Gb', 'Cb', 'Dm', 'Gm', 'Cm', 'Fm', 'Bbm', 'Ebm', 'Abm'];
+function transposeChord(name, steps, flats) {
+  const SH = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'], FL = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+  const PCm = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  const mv = n => { const pc = (PCm[n[0]] + (n[1] === '#' ? 1 : n[1] === 'b' ? -1 : 0) + steps + 24) % 12; return (flats ? FL : SH)[pc]; };
+  return String(name).replace(/^([A-G][#b]?)/, r => mv(r)).replace(/\/([A-G][#b]?)/, (m, r) => '/' + mv(r));
+}
+/* 곡 전체(또는 일부)를 반음 steps만큼 옮김: 음표·조표는 abcjs, 코드는 직접 (분수 코드 베이스까지) */
+function transposeAbc(abc, steps, targetKey) {
+  if (!steps) return abc;
+  const saved = [];
+  const prot = abc.replace(/"([^"]*)"/g, (q, t) => { if (/^[\^_<>@]/.test(t)) return q; saved.push(t); return `"^@@${saved.length - 1}@@"`; });
+  const tune = ABCJS.renderAbc(document.createElement('div'), prot);
+  let out = ABCJS.strTranspose(prot, tune, steps);
+  const flats = FLAT_KEYS.includes(normKey(targetKey || keyFromAbc(out)));
+  return out.replace(/"\^@@(\d+)@@"/g, (q, i) => `"${transposeChord(saved[+i], steps, flats)}"`);
+}
+/* 곡 중간 조표(조바꿈) 찾기·정리: [K:x] 또는 별도 줄 K:x (맨 앞 K: 제외) */
+function midKeyChanges(abc) {
+  abc = String(abc); const first = abc.search(/^K:/m); if (first < 0) return [];
+  const firstEnd = abc.indexOf('\n', first), out = [];
+  let cur = keyFromAbc(abc);
+  for (const m of abc.matchAll(/\[K:\s*([^\]\s]*)[^\]]*\]|^K:[ \t]*([^\s%]*)[^\n]*(\n|$)/gm)) {
+    if (m.index <= firstEnd) continue;
+    const key = normKey(m[1] ?? m[2]) || (m[1] ?? m[2] ?? '');
+    out.push({ start: m.index, len: m[0].length, key, same: key === cur, from: cur });
+    if (key) cur = key;
+  }
+  return out;
+}
+function cleanKeyChanges(abc, onlySame) {
+  const L = midKeyChanges(abc).filter(x => !onlySame || x.same || !x.key);
+  for (const x of L.sort((a, b) => b.start - a.start)) abc = abc.slice(0, x.start) + abc.slice(x.start + x.len);
+  return { abc: abc.replace(/\| +\|/g, '|').replace(/ {2,}/g, ' '), n: L.length };
+}
+function keyChgAtBreak(abc) {
+  const k = String(abc).search(/^K:/m); if (k < 0) return false;
+  return String(abc).slice(k).split('\n').slice(1).some(l => /^K:/.test(l) || /^\s*\[K:/.test(l) || /\[K:[^\]]*\]\s*[|\]:\d\s]*$/.test(l));
+}
+function setKeyField(abc, key) { return /^K:/m.test(abc) ? abc.replace(/^K:[^\n%]*/m, 'K:' + key) : abc.replace(/^(L:[^\n]*\n)/m, `$1K:${key}\n`); }
+/* 조 선택 창 */
+function keySheet(o) {
+  return new Promise(res => {
+    const m = document.createElement('div'); m.className = 'modal dlg';
+    m.innerHTML = `<div class="dbox2 keysheet" role="dialog" aria-modal="true">
+      <div class="dic">♯♭</div><h3>${esc(o.title)}</h3>${o.sub ? `<p>${esc(o.sub)}</p>` : ''}
+      <label class="ksl">새 조<select id="ksKey">${keyOptions(o.key || '', false)}</select></label>
+      <div class="ksopt">${o.options.map((x, i) => `<button type="button" class="kso ${i ? '' : 'on'}" data-how="${x.id}"><b>${esc(x.t)}</b><small>${esc(x.d)}</small></button>`).join('')}</div>
+      <div class="dbt">${o.extra ? `<button class="btn danger" data-x>${esc(o.extra)}</button>` : ''}<button class="btn" data-no>취소</button><button class="btn pri" data-ok>적용</button></div></div>`;
+    document.body.appendChild(m);
+    let how = o.options[0].id;
+    m.querySelectorAll('[data-how]').forEach(b => b.onclick = () => { how = b.dataset.how; m.querySelectorAll('[data-how]').forEach(x => x.classList.toggle('on', x === b)); });
+    const done = v => { m.classList.add('out'); setTimeout(() => m.remove(), 180); res(v); };
+    m.onclick = e => { if (e.target === m) done(null); };
+    m.querySelector('[data-no]').onclick = () => done(null);
+    m.querySelector('[data-x]')?.addEventListener('click', () => done({ remove: true }));
+    m.querySelector('[data-ok]').onclick = () => done({ key: m.querySelector('#ksKey').value, how });
+  });
+}
 function withTempo(abc, bpm) {
   if (!bpm) return abc;
   const q = `Q:1/4=${bpm}`;
@@ -1208,8 +1295,9 @@ function renderScore(el, abc, o = {}) {
     clickListener: o.onClick,
     selectionColor: '#e11d48'
   };
-  if (o.breaks) params.lineBreaks = fullBreaks(abc, o.breaks);
-  else if (wrapOn) params.wrap = { minSpacing: 1.6, maxSpacing: 2.8, preferredMeasuresPerLine: perLine };
+  const kb = keyChgAtBreak(abc); // abcjs가 줄 경계의 조바꿈을 다시 배치하면 조표를 두 번 그림 → 원래 줄 그대로
+  if (o.breaks && !kb) params.lineBreaks = fullBreaks(abc, o.breaks);
+  else if (wrapOn && !kb) params.wrap = { minSpacing: 1.6, maxSpacing: 2.8, preferredMeasuresPerLine: perLine };
   if (!o.export) { params.responsive = 'resize'; enablePinch(el); }
   let tune = null;
   try { tune = ABCJS.renderAbc(el, abc, params)[0]; }
@@ -2317,6 +2405,7 @@ function viewSongEdit() {
       <h3>② 악보 확인 · 키/빠르기 · 음표 수정</h3>
       <div class="row">
         <label>보기 키<select id="viewKey">${keyOptions(editor.viewKey || s.key, true)}</select></label>
+        <button class="btn ed keybtn" id="keyChg" type="button">♯♭ 조 바꾸기</button>
         <label>재생 템포<input type="number" id="viewTempo" inputmode="numeric" value="${esc(s.tempo)}"></label>
       </div>
       <p class="hint">음표를 <b>탭</b>하면 수정 도구가 나옵니다. 송폼 구간도 여기서 지정해요: 첫 마디 음표 탭 → <b>구간 시작</b>, 마지막 마디 음표 탭 → <b>구간 끝</b> → 종류 선택.</p>
@@ -2364,6 +2453,7 @@ function viewSongEdit() {
             <button data-st="splitbar"><b>│</b><span>여기서 나누기</span></button>
             <button data-st="mergebar"><b>⇥</b><span>다음과 합치기</span></button>
             <button data-st="fillbar"><b>𝄽＋</b><span>쉼표로 채우기</span></button>
+            <button data-st="modul" data-k="K"><b>♯♭</b><span>여기부터 조 바꿈</span></button>
           </div>
           <p class="nbhint">박자가 안 맞는 마디는 <b>여기서 나누기</b>로 마디선을 직접 넣거나, <b>다음과 합치기</b>로 마디선을 지워 맞추세요.</p>
         </div>
@@ -2412,7 +2502,37 @@ function viewSongEdit() {
   };
   $('#sYt').oninput = () => { syncMeta(); drawYt(); };
   drawYt();
-  $('#sKey').onchange = () => { syncMeta(); if (!editor.viewKey) $('#viewKey').value = s.key; drawScore(); };
+  $('#sKey').onchange = async () => {
+    const nk = $('#sKey').value, cur = keyFromAbc(s.abc);
+    if (s.abc.trim() && cur && nk && nk !== cur) { $('#sKey').value = s.key || cur; await changeKey(nk); return; }
+    syncMeta(); if (!editor.viewKey) $('#viewKey').value = s.key; drawScore();
+  };
+  /* 곡 전체 조 바꾸기: 이조(음표까지) 또는 조표만 고치기 */
+  async function changeKey(preset) {
+    const cur = keyFromAbc(s.abc) || s.key || 'C';
+    if (!s.abc.trim()) { toast('먼저 악보를 만들거나 인식하세요'); return; }
+    const mids = midKeyChanges(s.abc);
+    const r = await keySheet({ title: '조 바꾸기', sub: `지금 악보: ${cur}${mids.length ? ` · 곡 중간 조표 ${mids.length}곳 (${mids.map(x => x.key || '?').join(', ')})` : ''}`, key: preset || cur,
+      extra: mids.length ? `중간 조표 ${mids.length}곳 지우기` : '', options: [
+      { id: 'move', t: '이조 — 음표·코드까지 옮기기', d: '같은 노래를 다른 키로 바꿔요 (예: G → A)' },
+      { id: 'sig', t: '조표만 고치기', d: '인식이 조표를 잘못 읽었을 때. 음표 이름은 그대로예요' }] });
+    if (!r) return;
+    if (r.remove) {
+      snapAbc(); const c = cleanKeyChanges(s.abc, false); s.abc = c.abc; $('#sAbc').value = s.abc;
+      editor.sel = null; $('#noteBar').classList.add('hidden'); document.body.classList.remove('nb-open');
+      drawScore(); drawLyrics(); toast(`곡 중간 조표 ${c.n}곳을 지웠어요`); return;
+    }
+    if (!r.key || r.key === cur && r.how === 'sig') return;
+    snapAbc();
+    try {
+      if (r.how === 'move') s.abc = transposeAbc(s.abc, semitones(cur, r.key), r.key).replace(/^K:[^\n%]*/m, 'K:' + r.key);
+      else s.abc = setKeyField(s.abc, r.key);
+    } catch (e) { console.error(e); editor.hist.pop(); toast('조를 바꾸지 못했어요: ' + e.message, 4000); return; }
+    s.key = r.key; $('#sKey').value = r.key; editor.viewKey = ''; $('#viewKey').value = r.key; $('#sAbc').value = s.abc;
+    editor.sel = null; $('#noteBar').classList.add('hidden'); document.body.classList.remove('nb-open');
+    drawScore(); drawLyrics(); toast(r.how === 'move' ? `${cur} → ${r.key}로 이조했어요` : `조표를 ${r.key}로 고쳤어요`);
+  }
+  $('#keyChg').onclick = () => changeKey();
   $('#sTempo').oninput = () => { syncMeta(); $('#viewTempo').value = s.tempo; };
   $('#viewKey').onchange = e => { editor.viewKey = e.target.value; drawScore(); };
   $('#viewTempo').onchange = () => drawScore();
@@ -2482,7 +2602,7 @@ function viewSongEdit() {
     msg.className = 'status-msg busy'; msg.textContent = '악보를 읽는 중… (10~40초)'; btn.disabled = true;
     try {
       const abc = await recognizeImages(editor.pages, t => msg.textContent = t);
-      s.abc = ensureFinal(abc); $('#sAbc').value = s.abc;
+      s.abc = ensureFinal(cleanKeyChanges(abc, true).abc); $('#sAbc').value = s.abc; // 같은 조를 또 적은 조표는 자동으로 지움
       const title = (abc.match(/^T:\s*(.+)$/m) || [])[1];
       if (title && !s.title) { s.title = title.trim(); $('#sTitle').value = s.title; }
       const k = keyFromAbc(abc); if (k) { s.key = k; $('#sKey').value = k; editor.viewKey = ''; $('#viewKey').value = k; }
@@ -2507,6 +2627,7 @@ function viewSongEdit() {
   $$('#noteBar [data-st]').forEach(b => b.onclick = async () => {
     const op = b.dataset.st;
     if (!editor.sel) { toast(op.includes('bar') ? '마디 안의 음표나 쉼표를 먼저 탭하세요' : '음표를 먼저 탭하세요'); return; }
+    if (op === 'modul') { await modulate(); return; }
     snapAbc();
     let r = null;
     if (op === 'before' || op === 'after') r = insertNote(s.abc, editor.sel, op);
@@ -2645,6 +2766,78 @@ function viewSongEdit() {
     if (isNote) { const ta = $('#sAbc'); try { ta.setSelectionRange(abcelem.startChar, abcelem.endChar); } catch {} }
   }
 
+  /* ---- 곡 중간 조바꿈: 선택한 음표의 마디 처음에 [K:새조] ---- */
+  function barStartAt(pos) {
+    const a = s.abc; let i = pos;
+    while (i > 0 && a[i - 1] !== '|' && a[i - 1] !== '\n' && a[i - 1] !== ']') i--;
+    if (a[i - 1] === ']' && /\[K:[^\]]*\]$/.test(a.slice(0, i))) i = a.slice(0, i).lastIndexOf('[K:'); // 이미 있는 조바꿈 앞
+    while (/[:\d ]/.test(a[i] || '') && i < pos) i++;
+    return i;
+  }
+  function keyAt(pos) { const m = [...s.abc.slice(0, pos).matchAll(/\[K:\s*([^\]\s]+)[^\]]*\]|^K:\s*([^\s%]+)/gm)].pop(); return m ? normKey(m[1] || m[2]) : (keyFromAbc(s.abc) || 'C'); }
+  // 줄 맨 앞이면 [K:] 대신 별도 줄 K: (줄 첫머리에 옛 조표가 같이 그려지지 않게)
+  /* 조바꿈 자리: 앞 마디선 바로 앞 (줄 끝이면 예고 조표처럼 그려짐). 곡 첫 마디면 그 자리 */
+  function modPos(a, at) {
+    let p = at; while (p > 0 && /[ \t:\d]/.test(a[p - 1])) p--;
+    if (a[p - 1] === '\n') { // 줄 맨 앞 마디: 가사(w:) 줄들을 건너 앞 음표 줄의 끝으로
+      let e = p - 1;
+      while (e > 0) {
+        const ls = a.lastIndexOf('\n', e - 1) + 1, line = a.slice(ls, e);
+        if (/^[A-Za-z]:/.test(line) || !line.trim()) { if (/^K:/.test(line) || ls === 0) return at; e = ls - 1; continue; }
+        break;
+      }
+      p = e; while (p > 0 && /[ \t]/.test(a[p - 1])) p--;
+    }
+    if (a[p - 1] !== '|' && a[p - 1] !== ']') return at;
+    if (a[p - 1] === ']' && /\[K:[^\]]*\]$/.test(a.slice(0, p))) return a.slice(0, p).lastIndexOf('[K:');
+    while (p > 0 && /[|\]\[:]/.test(a[p - 1]) && !/\[K:[^\]]*\]$/.test(a.slice(0, p))) p--;
+    while (p > 0 && a[p - 1] === ' ') p--;
+    return p;
+  }
+  function modAt(a, at) {
+    // 이 마디 앞쪽(앞 음표 줄 끝 ~ 이 마디 시작 사이)에 있는 조표를 찾음
+    const prevMusicEnd = (() => { let q = at; while (q > 0 && /[ \t:\d|\]\[]/.test(a[q - 1])) q--; return q; })();
+    const near = midKeyChanges(a).filter(x => x.start + x.len >= prevMusicEnd - 2 && x.start <= at + 1);
+    const lineK = near.find(x => /^K:/.test(a.slice(x.start)));
+    if (lineK) return lineK;
+    const p = modPos(a, at);
+    const pre = a.slice(0, p).match(/\[K:\s*([^\]\s]+)[^\]]*\]$/);
+    if (pre) return { start: p - pre[0].length, len: pre[0].length, key: normKey(pre[1]) };
+    const m = a.slice(p).match(/^\s*\[K:\s*([^\]\s]+)[^\]]*\]/) || a.slice(at).match(/^\[K:\s*([^\]\s]+)[^\]]*\]\s*/);
+    if (!m) return null;
+    const start = a.slice(p).startsWith(m[0]) ? p : at;
+    return { start, len: m[0].length, key: normKey(m[1]) };
+  }
+  async function modulate() {
+    const at = barStartAt(editor.sel.start); const exist = modAt(s.abc, at);
+    const before = keyAt(exist ? exist.start : at);
+    const r = await keySheet({ title: `${(editor.curM ?? 0) + 1}마디부터 조 바꾸기`, sub: `이 앞의 조: ${before}${exist ? ` · 지금 여기서 ${exist.key}로 바뀜` : ''}`,
+      key: exist ? exist.key : before, extra: exist ? '조바꿈 지우기' : '', options: [
+        { id: 'mark', t: '조표만 바꾸기', d: '악보에 이미 새 조로 적혀 있는 경우 (인식한 악보)' },
+        { id: 'move', t: '뒤 음표도 함께 옮기기', d: '이 마디부터 끝까지 새 조로 올리거나 내려요' }] });
+    if (!r) return;
+    snapAbc();
+    let a = s.abc;
+    let cut = at; if (exist) { a = a.slice(0, exist.start) + a.slice(exist.start + exist.len); if (exist.start < at) cut = at - exist.len; }
+    if (r.remove) { s.abc = a; }
+    else {
+      if (r.key === before && !exist) { editor.hist.pop(); toast('앞과 같은 조예요'); return; }
+      let tail = a.slice(cut);
+      if (r.how === 'move') {
+        try {
+          const head = (a.match(/^[LM]:[^\n]*\n/gm) || []).join('');
+          const tmp = 'X:1\n' + head + 'K:' + before + '\n';
+          tail = transposeAbc(tmp + a.slice(cut), semitones(before, r.key), r.key); tail = tail.slice(tail.indexOf('\n', tail.indexOf('K:')) + 1);
+        } catch (e) { console.error(e); editor.hist.pop(); toast('옮기지 못했어요: ' + e.message, 4000); return; }
+      }
+      const head = a.slice(0, cut), mp = modPos(head + tail, cut);
+      s.abc = (mp < cut ? head.slice(0, mp) + `[K:${r.key}]` + head.slice(mp) : head + `[K:${r.key}] `) + tail;
+    }
+    $('#sAbc').value = s.abc; editor.sel = null; $('#noteBar').classList.add('hidden'); document.body.classList.remove('nb-open');
+    drawScore(); drawLyrics();
+    toast(r.remove ? '조바꿈을 지웠어요' : `${(editor.curM ?? 0) + 1}마디부터 ${r.key}로 바꿨어요`);
+  }
+
   /* ---- 코드(화음) 수정 ---- */
   function syncChord() {
     const tok = editor.sel ? s.abc.slice(editor.sel.start, editor.sel.end) : '';
@@ -2679,6 +2872,7 @@ function viewSongEdit() {
     const from = redo ? editor.redo : editor.hist, to = redo ? editor.hist : editor.redo;
     if (!from.length) { toast(redo ? '다시 할 게 없어요' : '되돌릴 게 없어요'); return; }
     to.push(s.abc); s.abc = from.pop(); $('#sAbc').value = s.abc;
+    const k = keyFromAbc(s.abc); if (k && k !== s.key) { s.key = k; $('#sKey').value = k; editor.viewKey = ''; $('#viewKey').value = k; } // 조도 함께 되돌림
     editor.sel = null; $('#noteLbl').textContent = '음표를 다시 탭하세요'; drawScore(); drawLyrics();
     $('#nbUndo').disabled = !editor.hist.length; toast(redo ? '다시 했어요' : '되돌렸어요');
   }
@@ -2687,7 +2881,7 @@ function viewSongEdit() {
 
   /* ---- 단축키 (키보드가 있는 기기) ---- */
   const KEYS = [['↑ / ↓', '음 올림 / 내림'], ['← / →', '이전 / 다음 음표'], ['+ / −', '길게 / 짧게'], ['.', '점 (없음→1개→2개)'], ['#  B  N', '샵 / 플랫 / 제자리'],
-    ['T', '이음줄'], ['R', '쉼표로'], ['Delete', '음표 삭제'], ['A / ⇧A', '뒤에 / 앞에 음 추가'], ['M', '마디 추가'],
+    ['T', '이음줄'], ['R', '쉼표로'], ['Delete', '음표 삭제'], ['A / ⇧A', '뒤에 / 앞에 음 추가'], ['M', '마디 추가'], ['K', '여기부터 조 바꿈'],
     ['C', '코드 입력'], ['L', '가사 입력'], ['1 ~ 5', '도구 탭 바꾸기'], ['Ctrl+Z / Ctrl+⇧Z', '되돌리기 / 다시 하기'], ['Esc', '선택 해제'], ['?', '이 도움말']];
   const showKeys = () => ask('음표 편집 단축키\n' + KEYS.map(([k, d]) => `${k}  —  ${d}`).join('\n'), { ok: '닫기', no: false, icon: '⌨', keys: true });
   $('#nbKeys').onclick = showKeys;
@@ -2705,7 +2899,7 @@ function viewSongEdit() {
     if (!editor.sel) return;
     const map = { ArrowUp: '[data-op=up]', ArrowDown: '[data-op=down]', '+': '[data-op=longer]', '=': '[data-op=longer]', '-': '[data-op=shorter]', '_': '[data-op=shorter]',
       '.': '[data-op=dot]', '#': '[data-op=sharp]', b: '[data-op=flat]', B: '[data-op=flat]', n: '[data-op=natural]', N: '[data-op=natural]', t: '[data-op=tie]', T: '[data-op=tie]',
-      r: '[data-op=rest]', R: '[data-op=rest]', Delete: '[data-op=delete]', Backspace: '[data-op=delete]', a: '[data-st=after]', A: '[data-st=before]', m: '[data-st=addbar]', M: '[data-st=addbar]' };
+      r: '[data-op=rest]', R: '[data-op=rest]', k: '[data-st=modul]', K: '[data-st=modul]', Delete: '[data-op=delete]', Backspace: '[data-op=delete]', a: '[data-st=after]', A: '[data-st=before]', m: '[data-st=addbar]', M: '[data-st=addbar]' };
     if (k === 'ArrowLeft' || k === 'ArrowRight') { e.preventDefault(); moveSel(k === 'ArrowLeft' ? -1 : 1); return; }
     if (k === 'c' || k === 'C') { e.preventDefault(); setNbTab('chord'); setTimeout(() => { $('#nbCh').focus(); $('#nbCh').select(); }, 30); return; }
     if (k === 'l' || k === 'L') { e.preventDefault(); setNbTab('lyric'); return; }
@@ -3040,6 +3234,7 @@ function viewSetlistView() {
   inkHook = () => inkRepaintAll();
   const blocks = $('#blocks');
   tapGuard(blocks);
+  updateStick();
   const cur = clone(sl); // 이 화면에서 송폼을 바로 고치고 저장
   cur.live = Store.liveOf(sl.id);
   blocks.innerHTML = (cur.items || []).map((it, i) => {
