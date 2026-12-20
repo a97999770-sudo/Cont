@@ -602,6 +602,17 @@ h1,h2,h3,.phead h1{font-family:var(--font);font-weight:900;letter-spacing:-.6px}
 .band5{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));height:7px;border-radius:4px;overflow:hidden;margin:22px 0 4px}
 .band5 i:nth-child(1){background:#847BB2}.band5 i:nth-child(2){background:#5676AF}.band5 i:nth-child(3){background:#579FAE}.band5 i:nth-child(4){background:#4EAEA2}.band5 i:nth-child(5){background:#5783AA}
 .authcard .sub{text-align:left}
+.nb-ch{display:flex;gap:6px;align-items:center}
+.nb-ch input{flex:1;min-width:0;font-size:17px;font-weight:800;letter-spacing:.3px}
+.chq{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chq .chip{background:#EEEBF7;color:#4B3F8F;border:0;font-weight:800;font-size:13px;padding:6px 10px;cursor:pointer}
+.chq .chip:active{background:#4B3F8F;color:#fff}
+.kgrid button[data-k],.kgrid [data-st][data-k]{position:relative}
+.kgrid button[data-k]::after{content:attr(data-k);position:absolute;top:3px;right:5px;font-size:9.5px;font-weight:800;color:#a19dbb;letter-spacing:0}
+@media (hover:none) and (pointer:coarse){.kgrid button[data-k]::after{display:none}}
+.kflash{background:#EEEBF7!important;transform:scale(.96)}
+#nbUndo:disabled{opacity:.35}
+.dlg.keys .dbox2{text-align:left}.dlg.keys .dbox2 h3{text-align:center}.dlg.keys .dbox2 p{font-size:13.5px;margin:0;padding:5px 2px;border-bottom:1px solid #f1eff6;color:#1E1B2E;white-space:pre}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -685,15 +696,15 @@ function ask(msg, o = {}) {
   if (window.__autoAsk) return Promise.resolve(true); // 자동 테스트용
   return new Promise(res => {
     const [title, ...rest] = String(msg).split('\n');
-    const m = document.createElement('div'); m.className = 'modal dlg';
+    const m = document.createElement('div'); m.className = 'modal dlg' + (o.keys ? ' keys' : '');
     m.innerHTML = `<div class="dbox2" role="alertdialog" aria-modal="true">
       ${o.icon ? `<div class="dic ${o.danger ? 'dn' : ''}">${o.icon}</div>` : ''}
       <h3>${esc(o.title || title)}</h3>${(o.title ? [title, ...rest] : rest).filter(Boolean).map(x => `<p>${esc(x)}</p>`).join('')}
-      <div class="dbt"><button class="btn" data-no>${esc(o.no || '취소')}</button><button class="btn ${o.danger ? 'dang' : 'pri'}" data-ok>${esc(o.ok || '확인')}</button></div></div>`;
+      <div class="dbt">${o.no === false ? '' : `<button class="btn" data-no>${esc(o.no || '취소')}</button>`}<button class="btn ${o.danger ? 'dang' : 'pri'}" data-ok>${esc(o.ok || '확인')}</button></div></div>`;
     document.body.appendChild(m);
     const done = v => { m.classList.add('out'); setTimeout(() => m.remove(), 180); res(v); };
     m.onclick = e => { if (e.target === m) done(false); };
-    m.querySelector('[data-no]').onclick = () => done(false);
+    m.querySelector('[data-no]')?.addEventListener('click', () => done(false));
     m.querySelector('[data-ok]').onclick = () => done(true);
     setTimeout(() => m.querySelector('[data-ok]').focus(), 50);
   });
@@ -1463,6 +1474,43 @@ function dotState(token) { // 0: 점 없음, 1: 점 1개, 2: 점 2개
   let [n, d] = parseLen(m[5]); const g = gcd(n, d); n /= g; let odd = n; while (odd % 2 === 0) odd /= 2;
   return odd === 3 ? 1 : odd === 7 ? 2 : 0;
 }
+/* ---- 코드(화음) 기호 ---- */
+function getChord(tok) {
+  for (const q of String(tok).match(/"[^"]*"/g) || []) { const t = q.slice(1, -1); if (!/^[\^_<>@]/.test(t)) return t; }
+  return '';
+}
+function setChord(tok, ch) {
+  let done = false;
+  let out = tok.replace(/"([^"]*)"/g, (q, t) => { if (/^[\^_<>@]/.test(t)) return q; if (done) return ''; done = true; return ch ? `"${ch}"` : ''; });
+  if (!done && ch) { const lead = out.match(/^\s*/)[0]; out = lead + `"${ch}"` + out.slice(lead.length); }
+  return out;
+}
+function normChord(raw) {
+  let c = String(raw || '').trim().replace(/["\s]/g, '').replace(/♯/g, '#').replace(/♭/g, 'b');
+  if (/^[a-g]/.test(c)) c = c[0].toUpperCase() + c.slice(1);
+  return c.replace(/\/([a-g])/, (m, x) => '/' + x.toUpperCase());
+}
+function diatonicChords(key) {
+  const m = String(key || 'C').match(/^([A-G])([#b]?)(m(?!aj))?/); if (!m) return [];
+  const SH = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'], FL = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+  let root = (SH.indexOf(m[1] + m[2]) + 12) % 12; if (SH.indexOf(m[1] + m[2]) < 0) root = FL.indexOf(m[1] + m[2]);
+  const minor = !!m[3]; if (minor) root = (root + 3) % 12; // 단조는 나란한조 장조 기준
+  const flats = m[2] === 'b' || ['F', 'Bb', 'Eb', 'Ab', 'Db', 'Gb'].includes(FL[root]);
+  const N = i => (flats ? FL : SH)[(root + i) % 12];
+  const list = [N(0), N(2) + 'm', N(4) + 'm', N(5), N(7), N(9) + 'm', N(7) + 'sus4', N(7) + '7', `${N(0)}/${N(4)}`, `${N(5)}/${N(9)}`, `${N(7)}/${N(11)}`];
+  return minor ? [N(9) + 'm', N(2) + 'm', N(4), N(4) + '7', N(5), N(7), N(0), N(4) + 'sus4'] : list;
+}
+/* 쉼표 포함 모든 음표 위치 */
+function noteList(abc) {
+  let t; try { t = ABCJS.parseOnly(abc)[0]; } catch { return []; }
+  const out = []; let m = 0, seen = false; // 맨 앞 마디선(|:)은 세지 않음 — 악보의 마디 번호와 맞춤
+  (t?.lines || []).forEach(L => (L.staff?.[0]?.voices?.[0] || []).forEach(e => {
+    if (e.el_type === 'bar') { if (seen) m++; seen = false; }
+    else if (e.el_type === 'note' && e.startChar != null) { out.push({ s: e.startChar, e: e.endChar, m }); seen = true; }
+  }));
+  return out;
+}
+document.addEventListener('keydown', e => { if (state.view === 'song-edit' && editor?.onKey) editor.onKey(e); });
 function editNote(token, op) {
   const m = token.match(NOTE_RE); if (!m) return null;
   let [, pre, acc, letter, oct, len, rest] = m;
@@ -2275,32 +2323,43 @@ function viewSongEdit() {
       <div class="notebar hidden" id="noteBar">
         <div class="nbhead">
           <div class="lbl" id="noteLbl">선택한 음표</div>
+          <button class="nbx" id="nbUndo" aria-label="되돌리기 (Ctrl+Z)" title="되돌리기 (Ctrl+Z)">↶</button>
+          <button class="nbx kbhelp" id="nbKeys" aria-label="단축키" title="단축키 (?)">⌨</button>
           <button class="nbx" data-op="close" aria-label="닫기">✕</button>
         </div>
         <div class="nbtabs" role="tablist">
-          <button data-tab="note" class="on">음표</button><button data-tab="struct">추가·마디</button><button data-tab="lyric">가사</button><button data-tab="sec">송폼</button>
+          <button data-tab="note" class="on">음표</button><button data-tab="chord">코드</button><button data-tab="struct">추가·마디</button><button data-tab="lyric">가사</button><button data-tab="sec">송폼</button>
         </div>
         <div class="nbpane" data-pane="note">
           <div class="kgrid">
-            <button data-op="up" title="음 올림"><b>▲</b><span>올림</span></button>
-            <button data-op="down" title="음 내림"><b>▼</b><span>내림</span></button>
-            <button data-op="sharp"><b>♯</b><span>샵</span></button>
-            <button data-op="flat"><b>♭</b><span>플랫</span></button>
-            <button data-op="natural"><b>♮</b><span>제자리</span></button>
-            <button data-op="longer"><b>×2</b><span>길게</span></button>
-            <button data-op="shorter"><b>÷2</b><span>짧게</span></button>
-            <button data-op="dot" id="dotBtn"><b>𝅘𝅥.</b><span id="dotLbl">점 없음</span></button>
-            <button data-op="rest"><b>𝄽</b><span>쉼표로</span></button>
-            <button data-op="delete" class="del"><b>🗑</b><span>삭제</span></button>
-            <button data-op="tie" id="tieBtn"><b>⌒</b><span id="tieLbl">이음줄</span></button>
+            <button data-op="up" data-k="↑" title="음 올림"><b>▲</b><span>올림</span></button>
+            <button data-op="down" data-k="↓" title="음 내림"><b>▼</b><span>내림</span></button>
+            <button data-op="sharp" data-k="#"><b>♯</b><span>샵</span></button>
+            <button data-op="flat" data-k="B"><b>♭</b><span>플랫</span></button>
+            <button data-op="natural" data-k="N"><b>♮</b><span>제자리</span></button>
+            <button data-op="longer" data-k="+"><b>×2</b><span>길게</span></button>
+            <button data-op="shorter" data-k="−"><b>÷2</b><span>짧게</span></button>
+            <button data-op="dot" data-k="." id="dotBtn"><b>𝅘𝅥.</b><span id="dotLbl">점 없음</span></button>
+            <button data-op="rest" data-k="R"><b>𝄽</b><span>쉼표로</span></button>
+            <button data-op="delete" data-k="Del" class="del"><b>🗑</b><span>삭제</span></button>
+            <button data-op="tie" data-k="T" id="tieBtn"><b>⌒</b><span id="tieLbl">이음줄</span></button>
           </div>
+        </div>
+        <div class="nbpane hidden" data-pane="chord">
+          <div class="nb-ch">
+            <input type="text" id="nbCh" placeholder="코드 (예: G/B)" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="next">
+            <button class="btn sm pri" id="nbChOk">적용</button>
+            <button class="btn sm" id="nbChDel">지우기</button>
+          </div>
+          <div class="chq" id="chQuick"></div>
+          <p class="nbhint" id="chHint">Enter를 누르면 적용하고 다음 음표로 넘어가요.</p>
         </div>
         <div class="nbpane hidden" data-pane="struct">
           <div class="kgrid">
-            <button data-st="before"><b>＋◀</b><span>앞에 음</span></button>
-            <button data-st="after"><b>▶＋</b><span>뒤에 음</span></button>
+            <button data-st="before" data-k="⇧A"><b>＋◀</b><span>앞에 음</span></button>
+            <button data-st="after" data-k="A"><b>▶＋</b><span>뒤에 음</span></button>
             <button data-st="split"><b>✂</b><span>나누기</span></button>
-            <button data-st="addbar"><b>＋𝄀</b><span>마디 추가</span></button>
+            <button data-st="addbar" data-k="M"><b>＋𝄀</b><span>마디 추가</span></button>
             <button data-st="delbar" class="del"><b>−𝄀</b><span>마디 삭제</span></button>
             <button data-st="splitbar"><b>│</b><span>여기서 나누기</span></button>
             <button data-st="mergebar"><b>⇥</b><span>다음과 합치기</span></button>
@@ -2448,6 +2507,7 @@ function viewSongEdit() {
   $$('#noteBar [data-st]').forEach(b => b.onclick = async () => {
     const op = b.dataset.st;
     if (!editor.sel) { toast(op.includes('bar') ? '마디 안의 음표나 쉼표를 먼저 탭하세요' : '음표를 먼저 탭하세요'); return; }
+    snapAbc();
     let r = null;
     if (op === 'before' || op === 'after') r = insertNote(s.abc, editor.sel, op);
     else if (op === 'split') r = splitNote(s.abc, editor.sel);
@@ -2495,6 +2555,7 @@ function viewSongEdit() {
     const token = s.abc.slice(start, end);
     const out = editNote(token, op);
     if (out == null) { toast('이 기호는 ABC 코드에서 직접 수정하세요'); return; }
+    snapAbc();
     const before = s.abc;
     s.abc = s.abc.slice(0, start) + out + s.abc.slice(end);
     if (op === 'tie') { s.abc = relayLyrics(before, s.abc); }
@@ -2580,9 +2641,77 @@ function viewSongEdit() {
     const tok = isNote ? s.abc.slice(abcelem.startChar, abcelem.endChar).trim() : '마디선';
     $('#noteLbl').textContent = `선택: ${tok}  (${editor.curM != null ? editor.curM + 1 : '?'}마디)`;
     $('#noteBar').classList.remove('hidden'); document.body.classList.add('nb-open');
-    updateSecUI(); syncNoteLyric();
+    updateSecUI(); syncNoteLyric(); syncChord();
     if (isNote) { const ta = $('#sAbc'); try { ta.setSelectionRange(abcelem.startChar, abcelem.endChar); } catch {} }
   }
+
+  /* ---- 코드(화음) 수정 ---- */
+  function syncChord() {
+    const tok = editor.sel ? s.abc.slice(editor.sel.start, editor.sel.end) : '';
+    const inp = $('#nbCh'); if (!inp) return;
+    inp.disabled = !editor.sel; inp.value = tok ? getChord(tok) : '';
+    const K = keyFromAbc(s.abc) || 'C', view = $('#viewKey')?.value;
+    $('#chQuick').innerHTML = diatonicChords(K).map(c => `<button type="button" class="chip" data-chq="${esc(c)}">${esc(c)}</button>`).join('');
+    $$('#chQuick [data-chq]').forEach(b => b.onclick = () => applyChord(b.dataset.chq, false));
+    $('#chHint').textContent = `원키 ${K} 기준으로 입력해요${view && view !== K ? ` (지금 ${view}로 보는 중)` : ''}. Enter = 적용 후 다음 음표`;
+  }
+  function applyChord(raw, advance) {
+    if (!editor.sel) { toast('음표를 먼저 탭하세요'); return; }
+    const ch = normChord(raw);
+    if (ch && !/^[A-G][#b]?/.test(ch) && !/^N\.?C\.?$/i.test(ch)) toast('코드 이름은 A~G로 시작해요 (예: G, Em7, D/F#)', 3000);
+    const { start, end } = editor.sel, tok = s.abc.slice(start, end), out = setChord(tok, ch);
+    if (out !== tok) {
+      snapAbc();
+      s.abc = s.abc.slice(0, start) + out + s.abc.slice(end); $('#sAbc').value = s.abc;
+      editor.sel = { start, end: start + out.length };
+      drawScore(true); drawLyrics();
+    }
+    if (advance) moveSel(1); else syncChord();
+  }
+  $('#nbCh').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); applyChord($('#nbCh').value, true); } };
+  $('#nbChOk').onclick = () => applyChord($('#nbCh').value, false);
+  $('#nbChDel').onclick = () => applyChord('', false);
+
+  /* ---- 되돌리기 ---- */
+  editor.hist = editor.hist || []; editor.redo = editor.redo || [];
+  function snapAbc() { editor.hist.push(s.abc); if (editor.hist.length > 80) editor.hist.shift(); editor.redo = []; $('#nbUndo').disabled = false; }
+  function undoAbc(redo) {
+    const from = redo ? editor.redo : editor.hist, to = redo ? editor.hist : editor.redo;
+    if (!from.length) { toast(redo ? '다시 할 게 없어요' : '되돌릴 게 없어요'); return; }
+    to.push(s.abc); s.abc = from.pop(); $('#sAbc').value = s.abc;
+    editor.sel = null; $('#noteLbl').textContent = '음표를 다시 탭하세요'; drawScore(); drawLyrics();
+    $('#nbUndo').disabled = !editor.hist.length; toast(redo ? '다시 했어요' : '되돌렸어요');
+  }
+  $('#nbUndo').onclick = () => undoAbc(false);
+  $('#nbUndo').disabled = !editor.hist.length;
+
+  /* ---- 단축키 (키보드가 있는 기기) ---- */
+  const KEYS = [['↑ / ↓', '음 올림 / 내림'], ['← / →', '이전 / 다음 음표'], ['+ / −', '길게 / 짧게'], ['.', '점 (없음→1개→2개)'], ['#  B  N', '샵 / 플랫 / 제자리'],
+    ['T', '이음줄'], ['R', '쉼표로'], ['Delete', '음표 삭제'], ['A / ⇧A', '뒤에 / 앞에 음 추가'], ['M', '마디 추가'],
+    ['C', '코드 입력'], ['L', '가사 입력'], ['1 ~ 5', '도구 탭 바꾸기'], ['Ctrl+Z / Ctrl+⇧Z', '되돌리기 / 다시 하기'], ['Esc', '선택 해제'], ['?', '이 도움말']];
+  const showKeys = () => ask('음표 편집 단축키\n' + KEYS.map(([k, d]) => `${k}  —  ${d}`).join('\n'), { ok: '닫기', no: false, icon: '⌨', keys: true });
+  $('#nbKeys').onclick = showKeys;
+  const opBtn = sel => { const b = $(sel); if (b) { b.click(); b.classList.add('kflash'); setTimeout(() => b.classList.remove('kflash'), 180); } };
+  editor.onKey = e => {
+    const t = e.target, typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && (e.key === 'z' || e.key === 'Z' || e.key === 'y')) { if (typing && t.id === 'sAbc') return; e.preventDefault(); undoAbc(e.key === 'y' || e.shiftKey); return; }
+    if (e.key === 'Escape') { if (typing) { t.blur(); return; } if (editor.sel) { e.preventDefault(); opBtn('#noteBar [data-op=close]'); } return; }
+    if (typing || mod || e.altKey || e.isComposing) return;
+    const k = e.key;
+    if (k === '?') { e.preventDefault(); showKeys(); return; }
+    const tabs = ['note', 'chord', 'struct', 'lyric', 'sec'];
+    if (/^[1-5]$/.test(k) && editor.sel) { e.preventDefault(); setNbTab(tabs[+k - 1]); return; }
+    if (!editor.sel) return;
+    const map = { ArrowUp: '[data-op=up]', ArrowDown: '[data-op=down]', '+': '[data-op=longer]', '=': '[data-op=longer]', '-': '[data-op=shorter]', '_': '[data-op=shorter]',
+      '.': '[data-op=dot]', '#': '[data-op=sharp]', b: '[data-op=flat]', B: '[data-op=flat]', n: '[data-op=natural]', N: '[data-op=natural]', t: '[data-op=tie]', T: '[data-op=tie]',
+      r: '[data-op=rest]', R: '[data-op=rest]', Delete: '[data-op=delete]', Backspace: '[data-op=delete]', a: '[data-st=after]', A: '[data-st=before]', m: '[data-st=addbar]', M: '[data-st=addbar]' };
+    if (k === 'ArrowLeft' || k === 'ArrowRight') { e.preventDefault(); moveSel(k === 'ArrowLeft' ? -1 : 1); return; }
+    if (k === 'c' || k === 'C') { e.preventDefault(); setNbTab('chord'); setTimeout(() => { $('#nbCh').focus(); $('#nbCh').select(); }, 30); return; }
+    if (k === 'l' || k === 'L') { e.preventDefault(); setNbTab('lyric'); return; }
+    const sel = map[k] || (k === 'A' && e.shiftKey ? '[data-st=before]' : null);
+    if (sel) { e.preventDefault(); opBtn('#noteBar ' + sel); }
+  };
 
   /* ---- 가사 입력 (줄마다 문장 + 음표별) ---- */
   editor.verse = editor.verse || 0;
@@ -2640,12 +2769,22 @@ function viewSongEdit() {
     inp.placeholder = f ? (f.row.slots[f.i].cont ? '붙임줄(이어짐)' : '글자') : '음표 선택';
   }
   function moveSel(dir) {
+    if (editor.nbTab !== 'lyric') { // 음표·코드: 쉼표 포함 모든 음표 순서대로
+      const L = noteList(s.abc); if (!L.length) return;
+      let i = editor.sel ? L.findIndex(n => n.s <= editor.sel.start && editor.sel.start < n.e) : -1;
+      i = i < 0 ? 0 : Math.max(0, Math.min(L.length - 1, i + dir)); const n = L[i];
+      editor.sel = { start: n.s, end: n.e }; editor.curM = n.m;
+      $('#noteLbl').textContent = `선택: ${s.abc.slice(n.s, n.e).trim()}  (${n.m + 1}마디)`;
+      syncNoteLyric(); syncChord(); updateSecUI(); flashSel();
+      if (editor.nbTab === 'chord') { $('#nbCh').focus(); $('#nbCh').select(); }
+      return;
+    }
     const m = lyricModel(s.abc); const all = m.music.flatMap(r => r.slots.filter(sl => !sl.cont));
     let i = editor.sel ? all.findIndex(sl => sl.s === editor.sel.start) : -1;
     i = Math.max(0, Math.min(all.length - 1, i + dir)); const sl = all[i]; if (!sl) return;
     editor.sel = { start: sl.s, end: sl.e };
     $('#noteLbl').textContent = `선택: ${s.abc.slice(sl.s, sl.e).trim()}`;
-    syncNoteLyric(); $('#nbLy').focus(); $('#nbLy').select();
+    syncNoteLyric(); syncChord(); flashSel(); $('#nbLy').focus(); $('#nbLy').select();
   }
   function commitNoteLyric(advance) {
     const m = lyricModel(s.abc), f = findSlot(m); if (!f) return;
